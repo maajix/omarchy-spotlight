@@ -283,7 +283,7 @@ FocusScope {
           glyph: "󰔎"
           switchable: false
           title: "Card opacity"
-          description: "0% is transparent, 62% is the default, 100% is solid."
+          description: "Adjust the card tint over the desktop blur. Default 60%."
 
           trailing: Stepper {
             id: opacityStepper
@@ -291,14 +291,19 @@ FocusScope {
             value: Math.round(panel.draft.cardOpacity * 100)
             from: 0
             to: 100
-            step: 1
+            step: 5
             suffix: "%"
             Accessible.role: Accessible.SpinBox
             Accessible.name: "Card opacity"
             Accessible.description: opacityStepper.value + opacityStepper.suffix
             Accessible.onIncreaseAction: opacityStepper.apply(opacityStepper.value + opacityStepper.step)
             Accessible.onDecreaseAction: opacityStepper.apply(opacityStepper.value - opacityStepper.step)
-            onChanged: function(v) { panel.set("cardOpacity", v / 100) }
+            onChanged: function(v) {
+              // Bring previously saved values onto the grid in the direction of the click.
+              var steps = v / opacityStepper.step
+              var snapped = v > opacityStepper.value ? Math.floor(steps) : Math.ceil(steps)
+              panel.set("cardOpacity", snapped * opacityStepper.step / 100)
+            }
           }
         }
 

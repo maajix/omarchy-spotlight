@@ -49,7 +49,7 @@ ShellRoot {
       id: settingsPanel
       availableHeight: 540
       surface: root.glassBackground
-      settings: ({ searchEngine: "g", maxResults: 20, maxApps: 8, maxSuggestions: 4, verticalPosition: 50, horizontalPosition: 50, cardOpacity: 0.62, aiEnabled: true, aiWebSearch: true, aiProvider: "claude", aiModel: "old", aiEffort: "high" })
+      settings: ({ searchEngine: "g", maxResults: 20, maxApps: 8, maxSuggestions: 4, verticalPosition: 50, horizontalPosition: 50, cardOpacity: 0.60, aiEnabled: true, aiWebSearch: true, aiProvider: "claude", aiModel: "old", aiEffort: "high" })
       onChanged: function(patch) { settingsPanel.pendingSettings = Object.assign({}, settingsPanel.pendingSettings, patch) }
     }
     SetupTour { id: tour; x: 750 }
@@ -112,10 +112,10 @@ ShellRoot {
           }
           settings.showTab("appearance")
           var opacity = root.find(root.row("Card opacity"), function(item) { return typeof item.apply === "function" })
-          if (!opacity || opacity.value !== 62 || opacity.step !== 1 || opacity.suffix !== "%"
-              || Math.abs(settings.surface.a - 0.62) > 0.001)
+          if (!opacity || opacity.value !== 60 || opacity.step !== 5 || opacity.suffix !== "%"
+              || Math.abs(settings.surface.a - 0.60) > 0.001)
             throw new Error("Card opacity did not load its default")
-          for (var percent of [opacity.value + opacity.step, -10, 110, 13]) {
+          for (var percent of [opacity.value + opacity.step, -10, 110, 15]) {
             opacity.apply(percent)
             var expected = Math.max(0, Math.min(100, percent))
             if (opacity.value !== expected || settings.pendingSettings.cardOpacity !== expected / 100
@@ -124,8 +124,15 @@ ShellRoot {
           }
           settings.settings = Object.assign({}, settings.settings, settings.pendingSettings)
           settings.pendingSettings = ({})
-          if (opacity.value !== 13 || Math.abs(settings.surface.a - 0.13) > 0.001)
+          if (opacity.value !== 15 || Math.abs(settings.surface.a - 0.15) > 0.001)
             throw new Error("Card opacity changed after the write completed")
+          for (var [direction, snapped] of [[-1, 60], [1, 65]]) {
+            settings.settings = Object.assign({}, settings.settings, { cardOpacity: 0.62 })
+            settings.pendingSettings = ({})
+            opacity.apply(opacity.value + direction * opacity.step)
+            if (opacity.value !== snapped)
+              throw new Error("Previously saved opacity did not enter the grid in the requested direction")
+          }
           for (var axis of [["Vertical position", "verticalPosition"], ["Horizontal position", "horizontalPosition"]]) {
             var positionRow = root.row(axis[0])
             var position = root.find(positionRow, function(item) { return typeof item.apply === "function" })

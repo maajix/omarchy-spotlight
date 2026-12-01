@@ -344,7 +344,7 @@ Item {
     maxSuggestions: 4,
     verticalPosition: 50,
     horizontalPosition: 50,
-    cardOpacity: 0.62,
+    cardOpacity: 0.60,
     // true until the helper answers, so the tour never flashes before the
     // first-run flag has actually been read.
     setupCompleted: true
@@ -378,7 +378,7 @@ Item {
 
   // ------------------------------------------------------------- theme
   // Shares the [menu] surface tokens, so any theme that styles the Omarchy
-  // menu styles this too. Hyprland applies blur to this layer's namespace.
+  // menu styles this too.
   readonly property color foreground: Commons.Color.menu.text
   readonly property color accent: Commons.Color.accent
   // Use the settings draft so the card previews changes during a queued write.
@@ -944,7 +944,7 @@ Item {
       horizontalPosition: isFinite(parsed.horizontalPosition)
         ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
       cardOpacity: Number.isFinite(parsed.cardOpacity)
-        ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.62,
+        ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.60,
       setupCompleted: parsed.setupCompleted !== false
     }
     // First run: the flag usually lands after open() has already drawn the
@@ -2999,9 +2999,17 @@ Item {
     property bool focusPrimed: false
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
-    // The Hyprland layer rule that frosts this surface matches on this
-    // namespace. Renaming it silently turns the glass off.
-    WlrLayershell.namespace: "omarchy-spotlight"
+    // Keep legacy omarchy-spotlight alpha-threshold rules off this surface.
+    WlrLayershell.namespace: "spotlight-overlay"
+    readonly property Item blurCard: root.settingsActive ? settingsPanel : root.tourActive ? tour : card
+    BackgroundEffect.blurRegion: Region {
+      width: Math.max(0, Math.round(panel.blurCard.width * panel.blurCard.scale))
+      height: Math.max(0, Math.round(panel.blurCard.height * panel.blurCard.scale))
+      x: Math.round(panel.blurCard.x + (panel.blurCard.width - width) / 2)
+      // The launcher scales from the top edge; settings and setup scale from the center.
+      y: Math.round(panel.blurCard.y + (panel.blurCard === card ? 0 : (panel.blurCard.height - height) / 2))
+      radius: Math.round(root.cardRadius * panel.blurCard.scale)
+    }
     WlrLayershell.layer: WlrLayer.Overlay
     // Match the shell's KeyboardPanel: reacquire focus even during a fade-out,
     // then yield compositor shortcuts. Closing releases input immediately.

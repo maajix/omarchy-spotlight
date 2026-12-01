@@ -22,7 +22,7 @@ Settings are grouped into **General** (shortcut and data), **Search** (sources, 
 
 Under **Appearance**, **Vertical position** moves the launcher from 0% (top) to 100% (bottom). **Horizontal position** moves it from 0% (left) to 100% (right). Both default to 50%. The search field stays in place as results arrive, and screen margins keep the launcher visible.
 
-**Card opacity** ranges from 0% (transparent) to 100% (solid) and defaults to 62%. Raise it to make desktop detail and any Hyprland blur less visible through Spotlight. The equivalent setting in `spotlight.json` is `cardOpacity`, from `0.0` to `1.0`.
+**Card opacity** ranges from 0% (no tint) to 100% (solid) in 5-point steps and defaults to 60%. The equivalent setting in `spotlight.json` is `cardOpacity`, from `0.0` to `1.0`. Blur uses a card-shaped Wayland region on Hyprland 0.56+ and follows the compositor's global blur setting. The layer namespace is `spotlight-overlay`.
 
 If the shortcut does not open Spotlight:
 

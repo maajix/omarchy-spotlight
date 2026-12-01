@@ -809,7 +809,7 @@ def normalize_settings(parsed):
         "maxSuggestions": 4,
         "verticalPosition": 50,
         "horizontalPosition": 50,
-        "cardOpacity": 0.62,
+        "cardOpacity": 0.60,
         "setupCompleted": False,
     }
     if not isinstance(parsed, dict):
