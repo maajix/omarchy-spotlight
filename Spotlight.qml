@@ -494,6 +494,7 @@ Item {
     // dismiss() closes before asking the shell to hide, and the shell calls
     // close() again; the second call has nothing left to stop.
     if (!root.opened) return
+    if (root.settings.reduceMotion) panel.clearBlurBeforeHiding()
     root.opened = false
     if (root.settingsActive) root.flushSettings()
     if (root.presentationProgress === 0) root.finishClose()
@@ -2995,14 +2996,17 @@ Item {
   // ------------------------------------------------------------- surface
   PanelWindow {
     id: panel
-    visible: root.opened || root.presentationProgress > 0
+    visible: root.opened || root.presentationProgress > 0 || panel.pendingBlurFrames > 0
     property bool focusPrimed: false
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     // Keep legacy omarchy-spotlight alpha-threshold rules off this surface.
     WlrLayershell.namespace: "spotlight-overlay"
     readonly property Item blurCard: root.settingsActive ? settingsPanel : root.tourActive ? tour : card
-    BackgroundEffect.blurRegion: Region {
+    // Clear the Wayland blur request before unmapping the layer.
+    BackgroundEffect.blurRegion: root.opened ? cardBlurRegion : null
+    Region {
+      id: cardBlurRegion
       width: Math.max(0, Math.round(panel.blurCard.width * panel.blurCard.scale))
       height: Math.max(0, Math.round(panel.blurCard.height * panel.blurCard.scale))
       x: Math.round(panel.blurCard.x + (panel.blurCard.width - width) / 2)
@@ -3018,6 +3022,29 @@ Item {
     exclusionMode: ExclusionMode.Ignore
     mask: Region { width: root.opened ? panel.width : 0; height: root.opened ? panel.height : 0 }
     contentItem.enabled: root.opened
+
+    property int pendingBlurFrames: 0
+    function clearBlurBeforeHiding() {
+      if (!panel.backingWindowVisible) return
+      // One swap may already be queued; the next submits the cleared Wayland region.
+      panel.pendingBlurFrames = 2
+      panel.contentItem.Window.window.update()
+      blurReleaseTimeout.restart()
+    }
+    Connections {
+      target: panel.contentItem.Window.window
+      enabled: panel.pendingBlurFrames > 0
+      function onFrameSwapped() {
+        panel.pendingBlurFrames -= 1
+        if (panel.pendingBlurFrames > 0) target.update()
+        else blurReleaseTimeout.stop()
+      }
+    }
+    Timer {
+      id: blurReleaseTimeout
+      interval: 250
+      onTriggered: panel.pendingBlurFrames = 0
+    }
 
     Connections {
       target: root

@@ -13,6 +13,9 @@ functions = "\n".join(re.search(
     r"^  function " + name + r"\([^)]*\) \{\n[\s\S]*?^  \}", source, re.M)[0]
     for name in ("close", "finishClose"))
 visible = re.search(r"    visible: root.opened \|\|[^\n]+", source)[0]
+blur = re.search(r"    BackgroundEffect\.blurRegion: ([^\n]+)", source)[1]
+release = source[source.index("    property int pendingBlurFrames:"):
+                 source.index("    Connections {\n      target: root\n      function onOpenedChanged() { panel.focusPrimed")]
 focus_cleared = re.search(r"      onCleared: ([^\n]+)", source)[1]
 
 with tempfile.TemporaryDirectory(prefix="spotlight-animation-") as directory:
@@ -40,8 +43,12 @@ ShellRoot {
     Item {
       id: panel
       property bool focusPrimed: false
+      readonly property bool backingWindowVisible: visible
+      readonly property Item contentItem: panel
+      readonly property var blurRegion: ''' + blur + '''
+      Item { id: cardBlurRegion }
       width: 400; height: 200
-''' + visible + '''
+''' + visible + "\n" + release + '''
       Rectangle { anchors.fill: parent; color: "#333333"; opacity: root.presentationProgress }
     }
     Timer {
@@ -61,12 +68,14 @@ ShellRoot {
             root.close()
             root.check(Math.abs(root.presentationProgress - beforeReverse) < 0.001, "Close jumped")
             root.check(panel.visible, "Closing unmapped the panel too early")
+            root.check(panel.blurRegion === null, "Closing kept blur during the fade")
           }
           if (frame === 6) {
             beforeReverse = root.presentationProgress
             root.opened = true
             root.focusCleared()
             root.check(root.opened, "A stale focus-grab event dismissed the reopening panel")
+            root.check(panel.blurRegion === cardBlurRegion, "Reopening did not restore blur")
             root.check(Math.abs(root.presentationProgress - beforeReverse) < 0.001, "Reopen jumped")
             cleanupsBefore = root.cleanups
           }
@@ -87,12 +96,16 @@ ShellRoot {
             root.opened = true
             root.check(root.presentationProgress === 1, "Reduced motion animated opening")
             root.close()
-            root.check(root.presentationProgress === 0 && !panel.visible, "Reduced motion animated closing")
+            root.check(root.presentationProgress === 0, "Reduced motion animated closing")
+            root.check(panel.visible && panel.blurRegion === null, "Reduced motion unmapped before clearing blur")
+          }
+          if (frame === 34) {
+            root.check(!panel.visible, "Reduced motion left the transparent panel mapped")
             root.opened = true
             root.settings = {reduceMotion: false}
             root.close()
           }
-          if (frame === 32) root.settings = {reduceMotion: true}
+          if (frame === 36) root.settings = {reduceMotion: true}
           if (frame === 44) {
             root.check(!panel.visible, "Changing motion preference left a closing panel mapped")
             console.log("ANIMATION_SMOKE_OK"); Qt.quit()
