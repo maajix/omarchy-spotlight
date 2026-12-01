@@ -288,7 +288,7 @@ main{min-width:0;width:100%;max-width:740px;justify-self:center;padding:52px 0 0
   <a class="brand" href="../"><span class="mk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></span>Spotlight<span class="sub">Docs</span></a>
   <button class="find" id="find" type="button" aria-label="Search docs"><svg data-i="search"></svg><span>Search docs</span><kbd>Ctrl</kbd><kbd>K</kbd></button>
   <nav class="tlinks" aria-label="Site"><a href="../">Home</a><a href="?p=changelog">Changelog</a></nav>
-  <a class="gh" href="https://github.com/maajix/omarchy-spotlight" rel="noopener"><svg data-i="github"></svg><span class="l">GitHub</span><span class="n">v1.7.12</span></a>
+  <a class="gh" href="https://github.com/maajix/omarchy-spotlight" rel="noopener"><svg data-i="github"></svg><span class="l">GitHub</span><span class="n">v1.7.13</span></a>
 </header>
 
 <div class="docs">
@@ -313,6 +313,7 @@ main{min-width:0;width:100%;max-width:740px;justify-self:center;padding:52px 0 0
 
 <h2 id="whats-new">What's new in 1.7</h2>
 <ul>
+  <li>1.7.13: Adjust <a href="?p=settings#transparency-and-blur">card opacity</a> in Appearance and preview the change as you make it.</li>
   <li>In 1.7.7, you can paste a <a href="?p=web-search#spotify-jam">Spotify Jam invite link</a> to join in the desktop app.</li>
   <li>1.7.2: <b class="ui">Vertical position</b> and <b class="ui">Horizontal position</b> move the card on the screen, and Spotlight Settings is split into four tabs: General, Search, Appearance and AI. See <a href="?p=settings#appearance">Appearance</a>.</li>
   <li>1.7.1: A <a href="?p=how-search-works#preview-pane">preview pane</a> beside the results shows details for the selected row: file contents, clipboard entries, conversions, live window captures, view details and the breakdown behind a mixed-currency total. Press <kbd>Right</kbd> on a folder to <a href="?p=apps-windows-files#browse-folders">browse it</a> in the pane.</li>
@@ -662,6 +663,7 @@ rm -rf ~/.cache/omarchy-spotlight</code></pre>
 <table>
   <thead><tr><th>Control</th><th>What it does</th><th>Key</th></tr></thead>
   <tbody>
+    <tr><td><b class="ui">Card opacity</b></td><td>Sets the strength of the card's background tint, from 0% to 100% in steps of 5 percentage points. Default 60%. Changes are previewed immediately.</td><td><a href="?p=settings-reference#card-opacity"><code>cardOpacity</code></a></td></tr>
     <tr><td><b class="ui">Vertical position</b></td><td>Where the card sits, from 0% (top) to 100% (bottom), in 5% steps. Default 50%. The search field stays in place as results arrive, and a small screen leaves less room to move.</td><td><a href="?p=settings-reference#vertical-position"><code>verticalPosition</code></a></td></tr>
     <tr><td><b class="ui">Horizontal position</b></td><td>From 0% (left) to 100% (right), in 5% steps. Default 50%, the center. A narrow screen leaves less room to move.</td><td><a href="?p=settings-reference#horizontal-position"><code>horizontalPosition</code></a></td></tr>
     <tr><td><b class="ui">Preview pane</b></td><td>Shows details for the selected result beside the list. On by default. See <a href="?p=how-search-works#preview-pane">The preview pane</a>.</td><td><a href="?p=settings-reference#preview-pane"><code>previewPane</code></a></td></tr>
@@ -727,6 +729,7 @@ rm -rf ~/.cache/omarchy-spotlight</code></pre>
   "maxSuggestions": 4,
   "verticalPosition": 50,
   "horizontalPosition": 50,
+  "cardOpacity": 0.6,
   "setupCompleted": false
 }</code></pre>
 <p>Edit it by hand to copy your settings to another machine, or to set <a href="?p=settings-reference#setup-completed"><code>setupCompleted</code></a> back to <code>false</code>: on the next open the tour appears again, and Spotlight claims <kbd>Alt</kbd><kbd>Space</kbd> if you have no shortcut and it is free. Spotlight reads the file each time it opens and does not watch it, so close and reopen Spotlight to apply an edit. Keys Spotlight does not know are kept when the panel saves.</p>
@@ -737,28 +740,9 @@ rm -rf ~/.cache/omarchy-spotlight</code></pre>
 
 <span id="frosted-glass"></span>
 <h2 id="transparency-and-blur">Transparency and background blur</h2>
-<p>Spotlight takes its colors from your Omarchy theme. Its card background uses 62% opacity, so it is translucent by default. There is no opacity slider or transparency key in <code>spotlight.json</code>. The <b class="ui">Toggle Window Transparency</b> command affects the focused application window, not Spotlight's overlay.</p>
-<p>For the optional frosted-glass effect, enable Hyprland blur and add a layer rule in <code>~/.config/hypr/looknfeel.lua</code>. Merge the blur options into your existing <code>decoration</code> configuration if you already have one:</p>
-<pre class="code" data-title="Lua"><code>hl.config({
-  decoration = {
-    blur = {
-      enabled = true,
-      size = 8,
-      passes = 3,
-      brightness = 0.8,
-      contrast = 0.9,
-      new_optimizations = true
-    },
-  },
-})
-
-hl.layer_rule({
-  match = { namespace = "omarchy-spotlight" },
-  blur = true,
-  ignore_alpha = 0.4,
-})</code></pre>
-<p>Keep <code>ignore_alpha</code>: Spotlight draws on a fullscreen surface, and the threshold limits the blur to the card. Run <code>hyprctl reload</code> to apply it.</p>
-<p>To remove the background blur, remove this Spotlight layer rule and reload Hyprland. The card remains translucent.</p>
+<p>Open <b class="ui">Spotlight Settings</b> → <b class="ui">Appearance</b> → <b class="ui">Card opacity</b>. Use the − and + buttons or focus the control and press <kbd>Left</kbd> or <kbd>Right</kbd>. The card uses your Omarchy theme color at 60% opacity by default. At 0% it has no tint, and at 100% its background is solid.</p>
+<p>On Hyprland 0.56 or newer, Spotlight requests blur behind the card when the compositor's global blur is enabled. Blur remains visible at 0% tint. The desktop outside the card is dimmed. Hyprland's <a href="https://wiki.hypr.land/configuring/core/config-options/#blur" rel="noopener">global blur settings</a> control the blur strength and whether it is enabled.</p>
+<p>Spotlight 1.7.13 uses the <code>spotlight-overlay</code> layer namespace. You can remove a legacy blur rule for <code>omarchy-spotlight</code> from your Hyprland configuration after updating.</p>
 
 </article>
 <article data-group="Features" data-slug="apps-windows-files" data-title="Apps, windows and files" data-desc="Launch apps, jump to open windows and find files and folders.">
@@ -2015,7 +1999,7 @@ hl.layer_rule({
 <article data-group="Reference" data-slug="settings-reference" data-title="Settings reference" data-desc="Every key in spotlight.json with its type, default and effect.">
 
 <p>Spotlight keeps its settings in <code>~/.config/omarchy/spotlight.json</code>. The file holds a JSON object; artifact preferences live in the nested <code>artifactSettings</code> object. Most of them also have a control in the settings panel; see <a href="?p=settings">Settings</a> for how to use it. The keyboard shortcut is not stored here: it lives in <code>~/.config/hypr/bindings.lua</code>.</p>
-<p>Transparency and background blur are not JSON settings. See <a href="?p=settings#transparency-and-blur">Transparency and background blur</a> for Spotlight's default opacity and the Hyprland configuration.</p>
+<p><a href="#card-opacity"><code>cardOpacity</code></a> controls the card tint. Hyprland controls the blur behind it. See <a href="?p=settings#transparency-and-blur">Transparency and background blur</a>.</p>
 
 <h2 id="example-file">Full example</h2>
 <p>This is the file with every key at its default, exactly as <b class="ui">Edit spotlight.json</b> creates it. Leave out any key to use its default.</p>
@@ -2046,6 +2030,7 @@ hl.layer_rule({
   "maxSuggestions": 4,
   "verticalPosition": 50,
   "horizontalPosition": 50,
+  "cardOpacity": 0.6,
   "setupCompleted": false
 }</code></pre>
 <p>A freshly created file says <code>"setupCompleted": false</code>. Spotlight only creates it when no file exists, and finishing or skipping the setup tour sets that key to <code>true</code>.</p>
@@ -2074,6 +2059,7 @@ hl.layer_rule({
 <tr><td><a href="#max-suggestions"><code>maxSuggestions</code></a></td><td>integer, 0 to 8</td><td><code>4</code></td><td>Search suggestions shown</td></tr>
 <tr><td><a href="#vertical-position"><code>verticalPosition</code></a></td><td>integer, 0 to 100</td><td><code>50</code></td><td>Vertical position</td></tr>
 <tr><td><a href="#horizontal-position"><code>horizontalPosition</code></a></td><td>integer, 0 to 100</td><td><code>50</code></td><td>Horizontal position</td></tr>
+<tr><td><a href="#card-opacity"><code>cardOpacity</code></a></td><td>number, 0 to 1</td><td><code>0.6</code></td><td>Card opacity</td></tr>
 <tr><td><a href="#preview-pane"><code>previewPane</code></a></td><td>boolean</td><td><code>true</code></td><td>Preview pane</td></tr>
 <tr><td><a href="#reduce-motion"><code>reduceMotion</code></a></td><td>boolean</td><td><code>false</code></td><td>Reduce motion</td></tr>
 <tr><td><a href="#setup-completed"><code>setupCompleted</code></a></td><td>boolean</td><td><code>false</code></td><td>Not in the panel</td></tr>
@@ -2212,6 +2198,13 @@ hl.layer_rule({
 }</code></pre>
 
 <h2 id="appearance">Appearance</h2>
+
+<h3 id="card-opacity">cardOpacity</h3>
+<p>Sets the opacity of the card's theme color. <code>0</code> removes the tint and <code>1</code> makes the background solid. The panel steps in increments of five percentage points. A previously saved intermediate value moves to the next five-point step in the chosen direction when you adjust it in the panel.</p>
+<dl class="setting"><dt>Type</dt><dd>number</dd><dt>Default</dt><dd><code>0.6</code></dd><dt>Values</dt><dd>0 to 1. Values outside this range are clamped. Invalid values use the default.</dd><dt>Set in panel</dt><dd><b class="ui">Appearance</b> → <b class="ui">Card opacity</b></dd></dl>
+<pre class="code" data-title="~/.config/omarchy/spotlight.json"><code>{
+  "cardOpacity": 0.85
+}</code></pre>
 
 <h3 id="vertical-position">verticalPosition</h3>
 <p>Where the card sits on the screen, from <code>0</code> (top) to <code>100</code> (bottom). The top of the card stays in place as results arrive. At <code>100</code> the card sits as low as it can while a full result list still fits, so a small screen leaves less room to move.</p>
@@ -2553,6 +2546,16 @@ hl.layer_rule({
 
 <p>Newest release first, starting at 1.5.0. To get the latest version, run <code>omarchy plugin update io.github.maajix.spotlight</code>.</p>
 
+<h2 id="1-7-13">1.7.13 <time class="date" datetime="2026-12-01">2026-12-01</time></h2>
+<h3 id="1-7-13-added">Added</h3>
+<ul>
+<li><a href="?p=settings#transparency-and-blur">Card opacity</a> in Appearance lets you preview and save a tint from 0% to 100%, with a 60% default.</li>
+</ul>
+<h3 id="1-7-13-fixed">Fixed</h3>
+<ul>
+<li>On Hyprland 0.56 or newer, blur follows the rounded card independently of its opacity and clears before the overlay closes to prevent a fullscreen flash.</li>
+</ul>
+
 <h2 id="1-7-12">1.7.12 <time class="date" datetime="2026-11-26">2026-11-26</time></h2>
 <h3 id="1-7-12-fixed">Fixed</h3>
 <ul>
@@ -2852,7 +2855,7 @@ git diff --check</code></pre>
     <div class="pmeta">
       <a id="edit" href="#" rel="noopener"><svg data-i="edit"></svg>Edit this page on GitHub</a>
       <a id="report" href="#" rel="noopener"><svg data-i="flag"></svg>Report a problem with this page</a>
-      <span class="upd">Updated for 1.7.12</span>
+      <span class="upd">Updated for 1.7.13</span>
     </div>
     <nav class="pn" id="pn" aria-label="Previous and next page"></nav>
   </main>
