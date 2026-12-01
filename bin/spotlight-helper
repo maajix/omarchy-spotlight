@@ -848,7 +848,7 @@ def normalize_settings(parsed):
             out[key] = clamp_int(position, 0, 100, 50)
     opacity = parsed.get("cardOpacity")
     if type(opacity) in (int, float) and -math.inf < opacity < math.inf:
-        out["cardOpacity"] = max(0.5, min(1.0, opacity))
+        out["cardOpacity"] = max(0.0, min(1.0, opacity))
     engine = parsed.get("searchEngine")
     if isinstance(engine, str) and re.match(r"^[A-Za-z]{1,8}$", engine):
         out["searchEngine"] = engine.lower()

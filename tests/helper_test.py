@@ -1214,7 +1214,7 @@ EXPECTED_AFTER_WRITE = LUA_FIXTURE.replace(
 class SettingsWriteTests(unittest.TestCase):
     def test_card_opacity_defaults_clamps_and_rejects_invalid_values(self):
         self.assertEqual(HELPER.normalize_settings({})["cardOpacity"], 0.62)
-        for value, expected in ((-1, 0.5), (0.5, 0.5), (0.825, 0.825), (1, 1.0), (10**400, 1.0)):
+        for value, expected in ((-1, 0), (0, 0), (0.125, 0.125), (0.825, 0.825), (1, 1.0), (10**400, 1.0)):
             with self.subTest(value=value):
                 self.assertEqual(HELPER.normalize_settings({"cardOpacity": value})["cardOpacity"], expected)
         for value in (None, True, False, "0.8", [], {}, float("inf"), float("nan")):
@@ -1223,9 +1223,11 @@ class SettingsWriteTests(unittest.TestCase):
 
     def test_card_opacity_persists_and_survives_unrelated_updates(self):
         with fake_home() as home:
-            run(HELPER.cmd_write_settings, stdin=b'{"cardOpacity":0.87}')
+            run(HELPER.cmd_write_settings, stdin=b'{"cardOpacity":0.12}')
             run(HELPER.cmd_write_settings, stdin=b'{"previewPane":false}')
-            self.assertEqual(run(HELPER.cmd_read_settings)["settings"]["cardOpacity"], 0.87)
+            self.assertEqual(run(HELPER.cmd_read_settings)["settings"]["cardOpacity"], 0.12)
+            run(HELPER.cmd_write_settings, stdin=b'{"cardOpacity":0}')
+            self.assertEqual(run(HELPER.cmd_read_settings)["settings"]["cardOpacity"], 0)
             run(HELPER.cmd_write_settings, stdin=b'{"cardOpacity":1.2}')
             path = home / ".config" / "omarchy" / "spotlight.json"
             self.assertEqual(json.loads(path.read_text()), {"cardOpacity": 1.0, "previewPane": False})

@@ -112,19 +112,19 @@ ShellRoot {
           }
           settings.showTab("appearance")
           var opacity = root.find(root.row("Card opacity"), function(item) { return typeof item.apply === "function" })
-          if (!opacity || opacity.value !== 62 || opacity.step !== 5 || opacity.suffix !== "%"
+          if (!opacity || opacity.value !== 62 || opacity.step !== 1 || opacity.suffix !== "%"
               || Math.abs(settings.surface.a - 0.62) > 0.001)
             throw new Error("Card opacity did not load its default")
-          for (var percent of [opacity.value + opacity.step, 10, 110, 87]) {
+          for (var percent of [opacity.value + opacity.step, -10, 110, 13]) {
             opacity.apply(percent)
-            var expected = Math.max(50, Math.min(100, percent))
+            var expected = Math.max(0, Math.min(100, percent))
             if (opacity.value !== expected || settings.pendingSettings.cardOpacity !== expected / 100
                 || Math.abs(settings.surface.a - expected / 100) > 0.001)
               throw new Error("Card opacity did not preview the pending edit within bounds")
           }
           settings.settings = Object.assign({}, settings.settings, settings.pendingSettings)
           settings.pendingSettings = ({})
-          if (opacity.value !== 87 || Math.abs(settings.surface.a - 0.87) > 0.001)
+          if (opacity.value !== 13 || Math.abs(settings.surface.a - 0.13) > 0.001)
             throw new Error("Card opacity changed after the write completed")
           for (var axis of [["Vertical position", "verticalPosition"], ["Horizontal position", "horizontalPosition"]]) {
             var positionRow = root.row(axis[0])

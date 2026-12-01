@@ -283,15 +283,15 @@ FocusScope {
           glyph: "󰔎"
           switchable: false
           title: "Card opacity"
-          description: "Higher opacity makes the background more solid. At 100%, the desktop is hidden behind the card."
+          description: "0% is transparent, 62% is the default, 100% is solid."
 
           trailing: Stepper {
             id: opacityStepper
             chrome: panel.chrome
             value: Math.round(panel.draft.cardOpacity * 100)
-            from: 50
+            from: 0
             to: 100
-            step: 5
+            step: 1
             suffix: "%"
             Accessible.role: Accessible.SpinBox
             Accessible.name: "Card opacity"

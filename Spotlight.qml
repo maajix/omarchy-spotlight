@@ -944,7 +944,7 @@ Item {
       horizontalPosition: isFinite(parsed.horizontalPosition)
         ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
       cardOpacity: Number.isFinite(parsed.cardOpacity)
-        ? Util.clamp(parsed.cardOpacity, 0.5, 1) : 0.62,
+        ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.62,
       setupCompleted: parsed.setupCompleted !== false
     }
     // First run: the flag usually lands after open() has already drawn the
