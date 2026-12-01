@@ -345,6 +345,7 @@ Item {
     maxSuggestions: 4,
     verticalPosition: 50,
     horizontalPosition: 50,
+    cardOpacity: 0.60,
     // true until the helper answers, so the tour never flashes before the
     // first-run flag has actually been read.
     setupCompleted: true
@@ -379,14 +380,11 @@ Item {
 
   // ------------------------------------------------------------- theme
   // Shares the [menu] surface tokens, so any theme that styles the Omarchy
-  // menu styles this too. The card is deliberately translucent: the frost is
-  // Hyprland's, applied to this layer's namespace.
+  // menu styles this too.
   readonly property color foreground: Commons.Color.menu.text
   readonly property color accent: Commons.Color.accent
-  // Frosted glass needs something left to frost: at 0.86 the card is opaque
-  // and Hyprland's blur has no visible effect. 0.62 keeps text contrast while
-  // letting the blurred wallpaper through as colour and shape.
-  readonly property color glassBackground: Util.alpha(Commons.Color.menu.background, 0.62)
+  // Use the settings draft so the card previews changes during a queued write.
+  readonly property color glassBackground: Util.alpha(Commons.Color.menu.background, settingsPanel.draft.cardOpacity)
   readonly property color glassBorder: Util.alpha(Commons.Color.foreground, 0.09)
   readonly property color glassSheen: Util.alpha("#ffffff", 0.07)
   readonly property color scrim: Util.alpha(Commons.Color.menu.scrim, 0.25)
@@ -498,6 +496,7 @@ Item {
     // dismiss() closes before asking the shell to hide, and the shell calls
     // close() again; the second call has nothing left to stop.
     if (!root.opened) return
+    if (root.settings.reduceMotion) panel.clearBlurBeforeHiding()
     root.opened = false
     if (root.settingsActive) root.flushSettings()
     if (root.presentationProgress === 0) root.finishClose()
@@ -582,7 +581,7 @@ Item {
   function refreshMenuCommands() {
     if (!root.shell) return
     menuCommandsProc.running = false
-    menuCommandsProc.command = root.helperArgv(["read-menu-commands"])
+    menuCommandsProc.command = root.helperArgv(["read-menu-commands", "confirm-install"])
     menuCommandsProc.running = true
   }
 
@@ -613,10 +612,12 @@ Item {
         icon: String(c.icon || "󰣇"),
         kind: "shell",
         argv: argv,
+        confirm: c.confirm === true,
         keywords: String(c.keywords || "")
       })
     }
     root.menuCommands = out
+    if (root.opened) root.rebuild()
   }
 
   function refreshPluginCommands() {
@@ -955,6 +956,8 @@ Item {
         ? Util.clamp(parsed.verticalPosition, 0, 100) : 50,
       horizontalPosition: isFinite(parsed.horizontalPosition)
         ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
+      cardOpacity: Number.isFinite(parsed.cardOpacity)
+        ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.60,
       setupCompleted: parsed.setupCompleted !== false
     }
     // First run: the flag usually lands after open() has already drawn the
@@ -1096,7 +1099,7 @@ Item {
     }
   }
 
-  // Calculator, unit conversion, reminders, calendar, URLs and bangs. These
+  // Calculator, unit conversion, reminders, calendar and URLs. These
   // are the rows that answer the query directly, so they sort above search.
   function intentRows(q, filter) {
     var out = []
@@ -1219,11 +1222,7 @@ Item {
     return out
   }
 
-  // A bare bang is a prefix, not a sigil — "gh quickshell" is a GitHub search.
-  // That makes it a trap for any application whose name starts with an engine
-  // key and carries a space, "docker desktop" being the obvious one, so the
-  // bang row is built here and pushed below the applications rather than
-  // taking the cursor off them.
+  // A space-separated engine prefix makes "gh quickshell" a GitHub search.
   function bangRows(q) {
     var bang = Web.bang(q)
     if (!bang) return []
@@ -1238,7 +1237,7 @@ Item {
       accessory: "Web", icon: bang.engine.icon,
       primaryLabel: label,
       matchText: text,
-      resultType: "web",
+      resultType: "bang",
       payload: { url: Web.searchUrl(bang.query, bang.key) }
     })]
   }
@@ -1672,7 +1671,7 @@ Item {
       row.contextBonus = bonus.context
     }
     var limit = Util.clamp(root.settings.maxResults, 8, root.maxGlobalResults)
-    return Ranking.rank(list, limit)
+    return Ranking.rank(list, limit, q)
   }
 
   function resultSection(row) {
@@ -1683,7 +1682,7 @@ Item {
     if (row.resultType === "action") return "Commands"
     if (row.resultType === "file") return "Files"
     if (row.resultType === "clipboard") return "Clipboard"
-    if (row.resultType === "web") return "Web"
+    if (row.resultType === "bang" || row.resultType === "web") return "Web"
     if (row.kind === "event") return "Calendar"
     if (row.key.indexOf("reminder.") === 0) return "Reminders"
     if (row.key === "calc") return "Calculator"
@@ -1915,13 +1914,11 @@ Item {
       console.warn("spotlight: refusing to open an empty path")
       return
     }
-    if (openProc.running) {
-      console.warn("spotlight: file opener is already running; skipped:", target)
-      return
-    }
-    openProc.target = target
-    openProc.command = ["gio", "open", target]
-    openProc.running = true
+    openProcessComponent.createObject(root, {
+      target: target,
+      // The desktop handler inherits these descriptors and can write after gio exits.
+      command: ["/bin/sh", "-c", 'exec gio open -- "$1" </dev/null >/dev/null 2>&1', "sh", target]
+    })
   }
 
   // Enter comes through here rather than going straight at selectedIndex.
@@ -2901,12 +2898,17 @@ Item {
     }
   }
 
-  Process {
-    id: openProc
-    property string target: ""
-    onExited: function(exitCode) {
-      if (exitCode !== 0)
-        console.warn("spotlight: gio open failed for", target, "with exit code", exitCode)
+  Component {
+    id: openProcessComponent
+    Process {
+      id: openRun
+      required property string target
+      running: true
+      onExited: function(exitCode) {
+        if (exitCode !== 0)
+          console.warn("spotlight: gio open failed for", target, "with exit code", exitCode)
+        openRun.destroy()
+      }
     }
   }
 
@@ -3031,13 +3033,24 @@ Item {
   // ------------------------------------------------------------- surface
   PanelWindow {
     id: panel
-    visible: root.opened || root.presentationProgress > 0
+    visible: root.opened || root.presentationProgress > 0 || panel.pendingBlurFrames > 0
     property bool focusPrimed: false
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
-    // The Hyprland layer rule that frosts this surface matches on this
-    // namespace. Renaming it silently turns the glass off.
-    WlrLayershell.namespace: "omarchy-spotlight"
+    // Keep legacy omarchy-spotlight alpha-threshold rules off this surface.
+    WlrLayershell.namespace: "spotlight-overlay"
+    readonly property Item blurCard: root.settingsActive ? settingsPanel : root.tourActive ? tour : card
+    // Clear the Wayland blur request before unmapping the layer.
+    BackgroundEffect.blurRegion: root.opened ? cardBlurRegion : null
+    Region {
+      id: cardBlurRegion
+      width: Math.max(0, Math.round(panel.blurCard.width * panel.blurCard.scale))
+      height: Math.max(0, Math.round(panel.blurCard.height * panel.blurCard.scale))
+      x: Math.round(panel.blurCard.x + (panel.blurCard.width - width) / 2)
+      // The launcher scales from the top edge; settings and setup scale from the center.
+      y: Math.round(panel.blurCard.y + (panel.blurCard === card ? 0 : (panel.blurCard.height - height) / 2))
+      radius: Math.round(root.cardRadius * panel.blurCard.scale)
+    }
     WlrLayershell.layer: WlrLayer.Overlay
     // Match the shell's KeyboardPanel: reacquire focus even during a fade-out,
     // then yield compositor shortcuts. Closing releases input immediately.
@@ -3046,6 +3059,29 @@ Item {
     exclusionMode: ExclusionMode.Ignore
     mask: Region { width: root.opened ? panel.width : 0; height: root.opened ? panel.height : 0 }
     contentItem.enabled: root.opened
+
+    property int pendingBlurFrames: 0
+    function clearBlurBeforeHiding() {
+      if (!panel.backingWindowVisible) return
+      // One swap may already be queued; the next submits the cleared Wayland region.
+      panel.pendingBlurFrames = 2
+      panel.contentItem.Window.window.update()
+      blurReleaseTimeout.restart()
+    }
+    Connections {
+      target: panel.contentItem.Window.window
+      enabled: panel.pendingBlurFrames > 0
+      function onFrameSwapped() {
+        panel.pendingBlurFrames -= 1
+        if (panel.pendingBlurFrames > 0) target.update()
+        else blurReleaseTimeout.stop()
+      }
+    }
+    Timer {
+      id: blurReleaseTimeout
+      interval: 250
+      onTriggered: panel.pendingBlurFrames = 0
+    }
 
     Connections {
       target: root

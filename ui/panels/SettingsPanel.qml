@@ -282,6 +282,36 @@ FocusScope {
         SettingRow {
           visible: panel.activeTab === "appearance"
           chrome: panel.chrome
+          glyph: "󰔎"
+          switchable: false
+          title: "Card opacity"
+          description: "Adjust the card tint over the desktop blur. Default 60%."
+
+          trailing: Stepper {
+            id: opacityStepper
+            chrome: panel.chrome
+            value: Math.round(panel.draft.cardOpacity * 100)
+            from: 0
+            to: 100
+            step: 5
+            suffix: "%"
+            Accessible.role: Accessible.SpinBox
+            Accessible.name: "Card opacity"
+            Accessible.description: opacityStepper.value + opacityStepper.suffix
+            Accessible.onIncreaseAction: opacityStepper.apply(opacityStepper.value + opacityStepper.step)
+            Accessible.onDecreaseAction: opacityStepper.apply(opacityStepper.value - opacityStepper.step)
+            onChanged: function(v) {
+              // Bring previously saved values onto the grid in the direction of the click.
+              var steps = v / opacityStepper.step
+              var snapped = v > opacityStepper.value ? Math.floor(steps) : Math.ceil(steps)
+              panel.set("cardOpacity", snapped * opacityStepper.step / 100)
+            }
+          }
+        }
+
+        SettingRow {
+          visible: panel.activeTab === "appearance"
+          chrome: panel.chrome
           glyph: "󰕴"
           switchable: false
           title: "Vertical position"

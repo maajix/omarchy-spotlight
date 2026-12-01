@@ -22,7 +22,8 @@ const context = vm.createContext({root, Query: require('../lib/Query.js'), Curre
   WeatherIntent: require('../lib/WeatherIntent.js'), Web: require('../lib/Web.js'),
   AiOptions: require('../lib/AiOptions.js'),
   Qt: {callLater: fn => fn()}, Util: {execArgv: argv => notifications.push(Array.from(argv))},
-  tour: {started: false}, pointerGate: {reset: noop}, resultList: {positionViewAtBeginning: noop},
+  tour: {started: false}, panel: {clearBlurBeforeHiding: noop},
+  pointerGate: {reset: noop}, resultList: {positionViewAtBeginning: noop},
   aiPanel: {restoringScroll: false, restoreScroll(position) { this.restored = position; }},
   aiProcessComponent: {createObject(parent, properties) {
     return {...properties, running: false, write(value) { this.input = value; }, destroy: noop};
