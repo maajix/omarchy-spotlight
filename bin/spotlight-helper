@@ -221,6 +221,8 @@ OPENCODE_PREFLIGHT_DEADLINE = 20.0
 # generated agent both arrived in 2.3.0; older releases reject the run.
 OPENCODE_MIN_VERSION = (2, 3, 0)
 OPENCODE_AGENT_STEPS = 8
+OPENCODE_AGENT_PROMPT = "Return only the requested JSON result. Do not use tools unless allowed."
+OPENCODE_SYSTEM_CONFIG = "/etc/opencode"
 TLDR_PAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}$")
 # `{{[-a|--all]}}` is an option alternation; the long form reads best.
 TLDR_OPTION_RE = re.compile(r"\{\{\[[^|\]]*\|([^\]]*)\]\}\}")
@@ -1509,19 +1511,25 @@ def catalog_entries(entries):
 def opencode_models():
     """Read OpenCode's model catalog, only when the picker asks for it."""
     entries = []
-    if not shutil.which("opencode"):
+    executable = shutil.which("opencode")
+    if not executable:
         return entries
     try:
-        raw, _, status = run_bounded(["opencode", "models"], OPENCODE_MODELS_BYTES,
-                                     OPENCODE_MODELS_DEADLINE, want_status=True)
-        if status == 0:
+        with tempfile.TemporaryDirectory(prefix="spotlight-ai-", dir="/tmp") as directory:
+            env = opencode_environment(directory)
+            raw, truncated, status = run_bounded(
+                [os.path.abspath(executable), "models", "--standalone"], OPENCODE_MODELS_BYTES,
+                OPENCODE_MODELS_DEADLINE, want_status=True, cwd=directory, env=env)
+        if not truncated and status == 0:
             seen = set()
             for line in raw.decode("utf-8", "replace").splitlines():
                 model = line.strip()
-                if (model and model not in seen and AI_MODEL_RE.fullmatch(model)
-                        and len(entries) < 30):
-                    seen.add(model)
-                    entries.append((model, model, []))
+                if "/" not in model or model in seen or not AI_MODEL_RE.fullmatch(model):
+                    continue
+                seen.add(model)
+                entries.append((model, model, []))
+                if len(entries) == 30:
+                    break
     except (OSError, Denied):
         pass
     return catalog_entries(entries)
@@ -3641,9 +3649,7 @@ def ai_json_text(text):
     """Return the last complete Ask AI result object found in a text answer.
 
     OpenCode has no JSON-schema flag, so its final message is ordinary model
-    text. Accept a fenced block, prose around the object, or a bare object;
-    scanning from every `{` keeps a leading example or commentary from
-    hiding the real result.
+    text. Accept a fenced block, prose around the object, or a bare object.
     """
     text = text.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
@@ -3651,15 +3657,16 @@ def ai_json_text(text):
         text = fenced.group(1).strip()
     decoder = json.JSONDecoder()
     found = None
-    for index, char in enumerate(text):
-        if char != "{":
-            continue
+    index = text.find("{")
+    while index != -1:
         try:
-            value, end = decoder.raw_decode(text[index:])
-        except ValueError:
+            value, end = decoder.raw_decode(text, index)
+        except (ValueError, RecursionError):
+            index = text.find("{", index + 1)
             continue
         if isinstance(value, dict) and value.get("kind") in ("answer", "command", "steps"):
-            found = text[index:index + end]
+            found = text[index:end]
+        index = text.find("{", end)
     return found if found is not None else text
 
 
@@ -3754,12 +3761,6 @@ def ai_stream_event(raw, provider):
             if isinstance(delta, dict) and delta.get("type") == "text_delta":
                 return str(delta.get("text", ""))[:1024], None
         return "", None
-    if provider == "opencode":
-        if event.get("type") == "text":
-            part = event.get("part")
-            text = part.get("text") if isinstance(part, dict) else None
-            return "", text if isinstance(text, str) else None
-        return "", None
     item = event.get("item")
     if not isinstance(item, dict):
         return "", None
@@ -3775,41 +3776,26 @@ def ai_stream_event(raw, provider):
     return "", None
 
 
-def ai_opencode_part(raw):
-    """Return (part id, text suffix) for one streamed OpenCode text fragment.
-
-    OpenCode emits only the new suffix of a text part, not the whole text so
-    far, and a single part can arrive over many events. Reassembly therefore
-    has to key on the part id before the result is parsed.
-    """
+def ai_opencode_event(raw):
+    """Return a text fragment or a diagnostic from an OpenCode JSONL event."""
     try:
         event = json.loads(raw)
     except (ValueError, UnicodeError):
-        return None
-    if not isinstance(event, dict) or event.get("type") != "text":
-        return None
-    part = event.get("part")
-    if not isinstance(part, dict):
-        return None
-    part_id, text = part.get("id"), part.get("text")
-    if not isinstance(part_id, str) or not isinstance(text, str):
-        return None
-    return part_id, text
-
-
-def ai_stream_error(raw, provider):
-    """Return a provider's JSONL error message, if the event is an error."""
-    if provider != "opencode":
-        return ""
-    try:
-        event = json.loads(raw)
-    except (ValueError, UnicodeError):
-        return ""
-    if not isinstance(event, dict) or event.get("type") != "error":
-        return ""
-    error = event.get("error")
-    message = (error.get("message") or error.get("type")) if isinstance(error, dict) else error
-    return clamp_text(message, 240) if isinstance(message, str) else ""
+        return None, ""
+    if not isinstance(event, dict):
+        return None, ""
+    if event.get("type") == "error":
+        error = event.get("error")
+        message = (error.get("message") or error.get("type")) if isinstance(error, dict) else error
+        detail = clamp_text(message, 240) if isinstance(message, str) else ""
+        return None, detail or "the OpenCode run reported an error"
+    if event.get("type") == "text":
+        part = event.get("part")
+        if isinstance(part, dict):
+            part_id, text = part.get("id"), part.get("text")
+            if isinstance(part_id, str) and part_id and isinstance(text, str) and text:
+                return (part_id, text), ""
+    return None, ""
 
 
 def ai_partial_text(fragment):
@@ -3861,60 +3847,44 @@ def local_dashboard(card):
     return {**card, **system_snapshot(card["focus"], run, home, services)}
 
 
-def opencode_agent(web_search):
-    """Build the project-local OpenCode agent used for one Ask AI request.
-
-    The deny-all rule comes first and the optional web rules come after it,
-    because OpenCode applies the last matching permission. No shell, edit,
-    read, or subagent access is granted.
-    """
-    permissions = ['  - action: "*"\n    resource: "*"\n    effect: deny']
-    if web_search:
-        permissions += [
-            '  - action: webfetch\n    resource: "*"\n    effect: allow',
-            '  - action: websearch\n    resource: "*"\n    effect: allow',
-        ]
-    return (
-        "---\n"
-        "description: Spotlight Ask AI provider\n"
-        "mode: primary\n"
-        "hidden: true\n"
-        "steps: %d\n"
-        "permissions:\n%s\n"
-        "---\n\n"
-        "Return only the requested JSON result. Do not use tools unless allowed.\n"
-    ) % (OPENCODE_AGENT_STEPS, "\n".join(permissions))
-
-
-def opencode_environment(directory):
-    """Build the child environment that pins OpenCode to the private project.
-
-    OpenCode resolves its project from PWD before its working directory, and
-    the standalone server also reads the global config directory. Setting both
-    keeps the generated agent and the effective permission policy tied to the
-    directory this helper creates and verifies.
-    """
-    env = dict(os.environ)
-    env["PWD"] = directory
+def opencode_environment(directory, web_search=False):
+    """Use only the generated configuration while retaining the login/session store."""
+    # The CLI does not offer a switch to bypass managed system config.
+    if os.path.lexists(OPENCODE_SYSTEM_CONFIG):
+        raise Denied("Spotlight cannot isolate OpenCode from /etc/opencode")
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith("OPENCODE_") or name == "OPENCODE_API_KEY"}
     config = os.path.join(directory, "config")
-    os.makedirs(config, mode=0o700, exist_ok=True)
-    # A config file or inline config from the parent shell would bypass the
-    # isolated directory; drop those before pointing at the private one.
-    for name in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"):
-        env.pop(name, None)
-    env["OPENCODE_CONFIG_DIR"] = config
+    os.mkdir(config, mode=0o700)
+    env.update(PWD=directory, OPENCODE_CONFIG_DIR=config,
+               OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_CLAUDE_CODE="1")
+    # Provider integrations can supply config from the retained session store.
+    # Block their executable extensions while retaining provider credentials.
+    with open(os.path.join(config, "opencode.json"), "w", encoding="utf-8") as file:
+        json.dump({
+            "policies": [{"action": action, "resource": "*", "effect": "deny"}
+                         for action in ("plugin.use", "mcp.use", "skill.use")],
+            "agents": {"spotlight": {
+                "description": "Spotlight Ask AI provider",
+                "mode": "primary",
+                "hidden": True,
+                "steps": OPENCODE_AGENT_STEPS,
+                "system": OPENCODE_AGENT_PROMPT,
+                "permissions": opencode_permissions(web_search),
+            }},
+        }, file)
     return env
 
 
-def opencode_version(env):
+def opencode_version(executable, directory, env):
     try:
-        raw, _, status = run_bounded(["opencode", "--version"], 256, 8.0,
-                                     want_status=True, env=env)
+        raw, truncated, status = run_bounded([executable, "--version"], 256, 8.0,
+                                             want_status=True, cwd=directory, env=env)
     except (OSError, Denied):
         return None
-    if status != 0:
+    if truncated or status != 0:
         return None
-    match = re.search(r"v?(\d+)\.(\d+)\.(\d+)", raw.decode("utf-8", "replace"))
+    match = re.fullmatch(rb"(?:opencode )?v?([0-9]+)\.([0-9]+)\.([0-9]+)", raw.strip())
     return tuple(int(part) for part in match.groups()) if match else None
 
 
@@ -3928,47 +3898,47 @@ def opencode_permissions(web_search):
     return permissions
 
 
-def verify_opencode_policy(env, web_search, directory):
-    """Abort unless OpenCode loaded Spotlight's agent and its restrictions.
-
-    The generated agent file is not proof of the policy that takes effect:
-    OpenCode merges built-in, global and project agents, and permission
-    evaluation is last-match-wins. Read the merged policy back from OpenCode
-    itself and require the generated rules to survive with only deny rules
-    after them.
-    """
+def verify_opencode_policy(executable, env, web_search, directory):
+    """Check OpenCode's effective agent and last-match-wins permissions."""
     expected = opencode_permissions(web_search)
-    try:
-        raw, truncated, status = run_bounded(
-            ["opencode", "debug", "agents", "--standalone"],
-            OPENCODE_PREFLIGHT_BYTES, OPENCODE_PREFLIGHT_DEADLINE,
-            want_status=True, cwd=directory, env=env)
-    except (OSError, Denied) as exc:
-        raise Denied("cannot verify OpenCode permissions: " + str(exc))
+    raw, truncated, status = run_bounded(
+        [executable, "debug", "agents", "--standalone"],
+        OPENCODE_PREFLIGHT_BYTES, OPENCODE_PREFLIGHT_DEADLINE,
+        want_status=True, cwd=directory, env=env)
     if truncated or status != 0:
         raise Denied("cannot verify OpenCode permissions; check its installation")
     try:
-        agents = json.loads(raw.decode("utf-8"))
+        agents = json.loads(raw)
     except (ValueError, UnicodeError):
         raise Denied("cannot verify OpenCode permissions; unexpected output")
-    agent = None
-    if isinstance(agents, list):
-        agent = next((item for item in agents
-                      if isinstance(item, dict) and item.get("id") == "spotlight"), None)
-    if agent is None:
-        raise Denied("OpenCode did not load Spotlight's restricted agent; "
-                     "update OpenCode to 2.3.0 or newer")
+    matches = [agent for agent in agents if isinstance(agent, dict) and agent.get("id") == "spotlight"] \
+        if isinstance(agents, list) else []
+    if len(matches) != 1:
+        raise Denied("OpenCode did not load Spotlight's restricted agent")
+    agent = matches[0]
+    request = agent.get("request")
+    if (agent.get("mode") != "primary" or agent.get("system") != OPENCODE_AGENT_PROMPT
+            or agent.get("steps") != OPENCODE_AGENT_STEPS or agent.get("model") is not None
+            or not isinstance(request, dict) or any(request.values())):
+        raise Denied("OpenCode changed Spotlight's restricted agent")
     rules = agent.get("permissions")
-    if not isinstance(rules, list):
-        rules = []
-    rules = [{key: rule.get(key) for key in ("action", "resource", "effect")}
-             for rule in rules if isinstance(rule, dict)]
-    for index in range(len(rules) - len(expected) + 1):
-        if rules[index:index + len(expected)] == expected:
-            if all(rule.get("effect") == "deny" for rule in rules[index + len(expected):]):
+    if isinstance(rules, list):
+        # Start at the final deny-all rule. OpenCode may append unrelated
+        # built-in denies, but any later rule for the web tools must be ours.
+        for index in range(len(rules) - len(expected), -1, -1):
+            if rules[index:index + len(expected)] != expected:
+                continue
+            trailing = rules[index + len(expected):]
+            if all(isinstance(rule, dict) and rule.get("effect") == "deny"
+                   and isinstance(rule.get("resource"), str)
+                   and isinstance(rule.get("action"), str)
+                   and (not web_search or (
+                       "*" not in rule["action"] and "?" not in rule["action"]
+                       and rule["action"] not in ("webfetch", "websearch")))
+                   for rule in trailing):
                 return
             break
-    raise Denied("OpenCode changed Spotlight's permissions; update OpenCode to 2.3.0 or newer")
+    raise Denied("OpenCode changed Spotlight's permissions")
 
 
 def cmd_ai(argv):
@@ -4154,30 +4124,25 @@ def cmd_ai(argv):
                    "--agent", "spotlight", "--archived", "--title", "Spotlight"]
         if model:
             command += ["--model", model]
-    if not shutil.which(command[0]):
+    executable = shutil.which(command[0])
+    if not executable:
         raise Denied(provider_name + " CLI is not installed")
+    if provider == "opencode":
+        command[0] = os.path.abspath(executable)
     final = None
     partial_json = ""
     partial_sent = ""
     opencode_parts = {}
-    opencode_chars = 0
     opencode_error = ""
     def on_line(line):
-        nonlocal final, partial_json, partial_sent, opencode_chars, opencode_error
+        nonlocal final, partial_json, partial_sent, opencode_error
         if provider == "opencode":
-            error = ai_stream_error(line, provider)
+            part, error = ai_opencode_event(line)
             if error and not opencode_error:
                 opencode_error = error
-            part = ai_opencode_part(line)
-            if part is None:
-                return
-            part_id, suffix = part
-            if opencode_chars < AI_TEXT_CHARS * 2:
-                suffix = suffix[:AI_TEXT_CHARS * 2 - opencode_chars]
-                opencode_parts[part_id] = opencode_parts.get(part_id, "") + suffix
-                opencode_chars += len(suffix)
-            final = "".join(opencode_parts.values())
-            if suffix:
+            if part is not None:
+                part_id, suffix = part
+                opencode_parts.setdefault(part_id, []).append(suffix)
                 emit({"event": "progress", "text": suffix})
                 sys.stdout.flush()
             return
@@ -4265,18 +4230,14 @@ def cmd_ai(argv):
                 pass
             command += ["--cd", directory]
         elif provider == "opencode":
-            agent_dir = os.path.join(directory, ".opencode", "agents")
-            os.makedirs(agent_dir, mode=0o700)
-            with open(os.path.join(agent_dir, "spotlight.md"), "w", encoding="utf-8") as agent_file:
-                agent_file.write(opencode_agent(web_search == "true"))
-            env = opencode_environment(directory)
-            version = opencode_version(env)
+            env = opencode_environment(directory, web_search == "true")
+            version = opencode_version(command[0], directory, env)
             if version is None:
                 raise Denied("cannot read the OpenCode version; check its installation")
             if version < OPENCODE_MIN_VERSION:
                 raise Denied("OpenCode %d.%d.%d or newer is required (found %s); run `opencode upgrade`"
                              % (OPENCODE_MIN_VERSION + (".".join(map(str, version)),)))
-            verify_opencode_policy(env, web_search == "true", directory)
+            verify_opencode_policy(command[0], env, web_search == "true", directory)
         raw, truncated, status = run_bounded(command, AI_OUTPUT_BYTES, AI_DEADLINE,
                                             instruction.encode("utf-8"), want_status=True,
                                             on_line=on_line, merge_stderr=True,
@@ -4308,11 +4269,11 @@ def cmd_ai(argv):
                     diagnostic.append(message.strip())
         detail = clamp_text("; ".join(diagnostic[-3:]), 240)
         raise Denied(provider_name + " CLI failed" + (": " + detail if detail else "; check its login and connection"))
+    if provider == "opencode" and opencode_parts:
+        final = "".join(fragment for part in opencode_parts.values() for fragment in part)
     if final is None:
         raise Denied("AI did not return a structured answer")
-    if provider == "opencode":
-        encoded = "".join(opencode_parts.values()).encode("utf-8")
-    elif provider == "claude":
+    if provider == "claude":
         encoded = json.dumps({"structured_output": final}).encode()
     else:
         encoded = (final if isinstance(final, str) else json.dumps(final)).encode()

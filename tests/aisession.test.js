@@ -50,7 +50,11 @@ const event = (type, value, generation = root.aiGeneration) =>
   root.handleAiLine(JSON.stringify({ok: true, event: type, ...value}), generation);
 
 root.opened = false;
-root.loadSettings(JSON.stringify({ok: true, settings: {reduceMotion: true, aiEnabled: true, aiProvider: "opencode"}}));
+root.aiModels = {claude: [], codex: [], opencode: [{id: "opencode/model"}]};
+root.loadSettings(JSON.stringify({ok: true, aiModels: {claude: [{id: "sonnet"}], codex: [], opencode: []},
+  settings: {reduceMotion: true, aiEnabled: true, aiProvider: "opencode"}}));
+assert.equal(root.aiModels.opencode[0].id, "opencode/model", 'Local settings reads preserve the fetched OpenCode catalog');
+assert.equal(root.aiModels.claude[0].id, "sonnet", 'Local settings reads still refresh the Claude catalog');
 assert.equal(root.settings.reduceMotion, true, 'The motion preference survives loading settings');
 assert.equal(root.settings.aiProvider, "opencode", 'The OpenCode provider survives loading settings');
 root.opened = true;

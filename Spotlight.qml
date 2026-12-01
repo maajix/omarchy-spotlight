@@ -922,7 +922,13 @@ Item {
   // are checked here against the catalogs used by their providers.
   function loadSettings(raw) {
     var reply = root.helperReply(raw)
-    if (reply && reply.aiModels) root.aiModels = reply.aiModels
+    if (reply && reply.aiModels) {
+      root.aiModels = {
+        claude: reply.aiModels.claude || [],
+        codex: reply.aiModels.codex || [],
+        opencode: root.aiModels.opencode
+      }
+    }
     var parsed = (reply && reply.settings) ? reply.settings : {}
     var oldCurrency = root.settings.defaultCurrency
     var oldRates = root.settings.currencyRates
@@ -2806,18 +2812,7 @@ Item {
     id: settingsProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: {
-        var reply = root.helperReply(text)
-        // OpenCode's catalog is fetched only when its picker is shown, so a
-        // local settings read must not clear choices already loaded.
-        if (reply && reply.aiModels) {
-          var models = Object.assign({}, root.aiModels)
-          models.claude = reply.aiModels.claude || []
-          models.codex = reply.aiModels.codex || []
-          root.aiModels = models
-        }
-        if (!root.settingsReadStale) root.loadSettings(text)
-      }
+      onStreamFinished: if (!root.settingsReadStale) root.loadSettings(text)
     }
   }
 
