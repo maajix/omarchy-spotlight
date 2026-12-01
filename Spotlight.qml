@@ -344,6 +344,7 @@ Item {
     maxSuggestions: 4,
     verticalPosition: 50,
     horizontalPosition: 50,
+    cardOpacity: 0.62,
     // true until the helper answers, so the tour never flashes before the
     // first-run flag has actually been read.
     setupCompleted: true
@@ -377,14 +378,11 @@ Item {
 
   // ------------------------------------------------------------- theme
   // Shares the [menu] surface tokens, so any theme that styles the Omarchy
-  // menu styles this too. The card is deliberately translucent: the frost is
-  // Hyprland's, applied to this layer's namespace.
+  // menu styles this too. Hyprland applies blur to this layer's namespace.
   readonly property color foreground: Commons.Color.menu.text
   readonly property color accent: Commons.Color.accent
-  // Frosted glass needs something left to frost: at 0.86 the card is opaque
-  // and Hyprland's blur has no visible effect. 0.62 keeps text contrast while
-  // letting the blurred wallpaper through as colour and shape.
-  readonly property color glassBackground: Util.alpha(Commons.Color.menu.background, 0.62)
+  // Use the settings draft so the card previews changes during a queued write.
+  readonly property color glassBackground: Util.alpha(Commons.Color.menu.background, settingsPanel.draft.cardOpacity)
   readonly property color glassBorder: Util.alpha(Commons.Color.foreground, 0.09)
   readonly property color glassSheen: Util.alpha("#ffffff", 0.07)
   readonly property color scrim: Util.alpha(Commons.Color.menu.scrim, 0.25)
@@ -945,6 +943,8 @@ Item {
         ? Util.clamp(parsed.verticalPosition, 0, 100) : 50,
       horizontalPosition: isFinite(parsed.horizontalPosition)
         ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
+      cardOpacity: Number.isFinite(parsed.cardOpacity)
+        ? Util.clamp(parsed.cardOpacity, 0.5, 1) : 0.62,
       setupCompleted: parsed.setupCompleted !== false
     }
     // First run: the flag usually lands after open() has already drawn the

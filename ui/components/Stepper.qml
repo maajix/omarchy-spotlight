@@ -13,6 +13,7 @@ Rectangle {
   property int from: 0
   property int to: 10
   property int step: 1
+  property string suffix: ""
   signal changed(int value)
 
   readonly property bool canDecrease: stepper.value > stepper.from
@@ -77,7 +78,7 @@ Rectangle {
 
   Text {
     anchors.centerIn: parent
-    text: String(stepper.value)
+    text: stepper.value + stepper.suffix
     color: stepper.chrome.foreground
     font.family: stepper.chrome.fontFamily
     font.pixelSize: Style.font.body

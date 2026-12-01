@@ -280,6 +280,31 @@ FocusScope {
         SettingRow {
           visible: panel.activeTab === "appearance"
           chrome: panel.chrome
+          glyph: "󰔎"
+          switchable: false
+          title: "Card opacity"
+          description: "Higher opacity makes the background more solid. At 100%, the desktop is hidden behind the card."
+
+          trailing: Stepper {
+            id: opacityStepper
+            chrome: panel.chrome
+            value: Math.round(panel.draft.cardOpacity * 100)
+            from: 50
+            to: 100
+            step: 5
+            suffix: "%"
+            Accessible.role: Accessible.SpinBox
+            Accessible.name: "Card opacity"
+            Accessible.description: opacityStepper.value + opacityStepper.suffix
+            Accessible.onIncreaseAction: opacityStepper.apply(opacityStepper.value + opacityStepper.step)
+            Accessible.onDecreaseAction: opacityStepper.apply(opacityStepper.value - opacityStepper.step)
+            onChanged: function(v) { panel.set("cardOpacity", v / 100) }
+          }
+        }
+
+        SettingRow {
+          visible: panel.activeTab === "appearance"
+          chrome: panel.chrome
           glyph: "󰕴"
           switchable: false
           title: "Vertical position"
