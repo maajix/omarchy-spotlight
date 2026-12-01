@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+glass_background = next(line for line in (ROOT / "Spotlight.qml").read_text().splitlines()
+                        if line.startswith("  readonly property color glassBackground:"))
 with tempfile.TemporaryDirectory(prefix="spotlight-settings-") as directory:
     directory = Path(directory)
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
@@ -13,9 +15,13 @@ with tempfile.TemporaryDirectory(prefix="spotlight-settings-") as directory:
     (directory / "shell.qml").write_text('''import Quickshell
 import QtQuick
 import QtQuick.Window
+import qs.Commons
+import qs.Commons as Commons
 import "ui/panels"
 ShellRoot {
   id: root
+  property alias settings: settingsPanel
+''' + glass_background + '''
   function find(item, predicate) {
     if (predicate(item)) return item
     var children = item.children || []
@@ -40,10 +46,11 @@ ShellRoot {
   Window {
     width: 1400; height: 1000; visible: true
     SettingsPanel {
-      id: settings
+      id: settingsPanel
       availableHeight: 540
-      settings: ({ searchEngine: "g", maxResults: 20, maxApps: 8, maxSuggestions: 4, verticalPosition: 50, horizontalPosition: 50, aiEnabled: true, aiWebSearch: true, aiProvider: "claude", aiModel: "old", aiEffort: "high" })
-      onChanged: function(patch) { settings.settings = Object.assign({}, settings.settings, patch) }
+      surface: root.glassBackground
+      settings: ({ searchEngine: "g", maxResults: 20, maxApps: 8, maxSuggestions: 4, verticalPosition: 50, horizontalPosition: 50, cardOpacity: 0.60, aiEnabled: true, aiWebSearch: true, aiProvider: "claude", aiModel: "old", aiEffort: "high" })
+      onChanged: function(patch) { settingsPanel.pendingSettings = Object.assign({}, settingsPanel.pendingSettings, patch) }
     }
     SetupTour { id: tour; x: 750 }
     Timer {
@@ -85,7 +92,7 @@ ShellRoot {
             { key: "search", label: "Search", rows: ["Files and folders", "Clipboard history", "Learn from your choices",
               "Search suggestions", "Search suggestions shown", "Web search engine", "Currency rates", "Default currency",
               "Results shown", "Applications shown"] },
-            { key: "appearance", label: "Appearance", rows: ["Vertical position", "Horizontal position", "Preview pane",
+            { key: "appearance", label: "Appearance", rows: ["Card opacity", "Vertical position", "Horizontal position", "Preview pane",
               "Reduce motion"] },
             { key: "ai", label: "AI", rows: ["Ask AI", "AI provider", "AI model", "Thinking level", "AI web search", "Weather default location"] }
           ]
@@ -104,6 +111,28 @@ ShellRoot {
             }
           }
           settings.showTab("appearance")
+          var opacity = root.find(root.row("Card opacity"), function(item) { return typeof item.apply === "function" })
+          if (!opacity || opacity.value !== 60 || opacity.step !== 5 || opacity.suffix !== "%"
+              || Math.abs(settings.surface.a - 0.60) > 0.001)
+            throw new Error("Card opacity did not load its default")
+          for (var percent of [opacity.value + opacity.step, -10, 110, 15]) {
+            opacity.apply(percent)
+            var expected = Math.max(0, Math.min(100, percent))
+            if (opacity.value !== expected || settings.pendingSettings.cardOpacity !== expected / 100
+                || Math.abs(settings.surface.a - expected / 100) > 0.001)
+              throw new Error("Card opacity did not preview the pending edit within bounds")
+          }
+          settings.settings = Object.assign({}, settings.settings, settings.pendingSettings)
+          settings.pendingSettings = ({})
+          if (opacity.value !== 15 || Math.abs(settings.surface.a - 0.15) > 0.001)
+            throw new Error("Card opacity changed after the write completed")
+          for (var [direction, snapped] of [[-1, 60], [1, 65]]) {
+            settings.settings = Object.assign({}, settings.settings, { cardOpacity: 0.62 })
+            settings.pendingSettings = ({})
+            opacity.apply(opacity.value + direction * opacity.step)
+            if (opacity.value !== snapped)
+              throw new Error("Previously saved opacity did not enter the grid in the requested direction")
+          }
           for (var axis of [["Vertical position", "verticalPosition"], ["Horizontal position", "horizontalPosition"]]) {
             var positionRow = root.row(axis[0])
             var position = root.find(positionRow, function(item) { return typeof item.apply === "function" })
@@ -133,7 +162,7 @@ ShellRoot {
             if (panel.draft.aiProvider !== "codex" || panel.draft.aiModel !== "" || panel.draft.aiEffort !== "")
               throw new Error("Provider switch did not reset model and effort")
             if (panel === tour) tour.draft = Object.assign({}, tour.draft, { aiEffort: "high" })
-            else settings.settings = Object.assign({}, settings.settings, { aiEffort: "high" })
+            else settings.pendingSettings = Object.assign({}, settings.pendingSettings, { aiEffort: "high" })
             var modelRow = root.find(panel, function(item) { return item.title === "AI model" })
             root.find(modelRow, function(item) { return typeof item.currentLabel === "function" }).changed("new")
             if (panel.draft.aiModel !== "new" || panel.draft.aiEffort !== "")
@@ -154,4 +183,4 @@ ShellRoot {
     output = result.stdout + result.stderr
     assert result.returncode == 0 and "SETTINGS_SMOKE_OK" in output, output
     assert not any(error in output for error in ("Error:", "Unable to assign", "Binding loop")), output
-    print("Four tabs group every setting; focused AI/weather rows stay visible; weather edits survive tab switches and closing; shared AI behavior passes")
+    print("Settings tabs, live card opacity, focused rows, weather edits and shared AI behavior passed")

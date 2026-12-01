@@ -809,6 +809,7 @@ def normalize_settings(parsed):
         "maxSuggestions": 4,
         "verticalPosition": 50,
         "horizontalPosition": 50,
+        "cardOpacity": 0.60,
         "setupCompleted": False,
     }
     if not isinstance(parsed, dict):
@@ -845,6 +846,9 @@ def normalize_settings(parsed):
         position = parsed.get(key)
         if isinstance(position, int) and not isinstance(position, bool):
             out[key] = clamp_int(position, 0, 100, 50)
+    opacity = parsed.get("cardOpacity")
+    if type(opacity) in (int, float) and -math.inf < opacity < math.inf:
+        out["cardOpacity"] = max(0.0, min(1.0, opacity))
     engine = parsed.get("searchEngine")
     if isinstance(engine, str) and re.match(r"^[A-Za-z]{1,8}$", engine):
         out["searchEngine"] = engine.lower()
