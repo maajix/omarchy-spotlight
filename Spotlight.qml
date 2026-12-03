@@ -3421,7 +3421,9 @@ Item {
               fillMode: Image.PreserveAspectFit
               sourceSize.width: width * Screen.devicePixelRatio
               sourceSize.height: height * Screen.devicePixelRatio
-              asynchronous: true
+              // Theme icons load on the GUI thread: Quickshell's image:// providers
+              // use QIcon, which isn't safe off the main thread (omacom/omarchy#16176).
+              asynchronous: !String(source).startsWith("image://")
               anchors.left: rowSurface.left
               anchors.leftMargin: root.rowInset
               anchors.verticalCenter: rowSurface.verticalCenter
