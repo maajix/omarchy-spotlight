@@ -49,6 +49,8 @@ Use **↑ / ↓** to select a result, **Enter** for its main action and **Shift+
 
 A preview pane beside the list shows more about the selected result, such as other currencies, the start of a file or a live window thumbnail. It appears when there is enough room and Ask AI is closed. Use **Preview pane** under **Appearance** in Spotlight Settings to control it. [Preview pane and requirements](https://maajix.github.io/omarchy-spotlight/docs/?p=how-search-works#preview-pane)
 
+Automatic photo previews show bounded JPEG thumbnails of local PNG/JPEG files when ImageMagick (`magick`) is present. Other image formats still open normally with **Enter**, but are not decoded by the preview pane.
+
 After moving to a folder result with **↑ / ↓**, press **→** to move the selection into its right-hand preview. The search results on the left stay in place. Use **↑ / ↓** to select entries and **←** to return one folder level, or back to the left-hand results. **Enter** opens the selected entry externally; **Tab** completes a folder name. Typing starts a new search, and **Esc** returns from browsing to the original search. The current folder path appears above the right-hand entries; listings are limited to 1,000 entries.
 
 ## Ask AI

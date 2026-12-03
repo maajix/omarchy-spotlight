@@ -40,7 +40,7 @@ def fetch(url, run):
         return normalize(original, normalized, run)
 
 
-def normalize(original, normalized, run):
+def normalize(original, normalized, run, geometry="2560x1440", output_bytes=IMAGE_BYTES):
     with open(original, "rb") as file:
         magic = file.read(8)
     codec = "PNG" if magic == b"\x89PNG\r\n\x1a\n" else "JPEG" if magic.startswith(b"\xff\xd8\xff") else ""
@@ -56,15 +56,18 @@ def normalize(original, normalized, run):
         raise ValueError("Invalid image dimensions")
     if truncated or status != 0 or not 1 <= width <= 12000 or not 1 <= height <= 12000 or width * height > 32_000_000:
         raise ValueError("Image dimensions exceed their limit")
+    encoding = ["-quality", "90"]
+    if output_bytes < IMAGE_BYTES:
+        encoding += ["-define", "jpeg:extent=%d" % output_bytes]
     # JPEG's native scaled decoder avoids allocating the full camera-resolution raster.
-    _, truncated, status = run(["magick"] + limits + ["-define", "jpeg:size=2560x1440",
+    _, truncated, status = run(["magick"] + limits + ["-define", "jpeg:size=" + geometry,
         codec + ":" + original + "[0]", "-auto-orient",
-        "-resize", "2560x1440>", "-background", "#182a40", "-alpha", "remove", "-strip", "-quality", "90",
-        "JPEG:" + normalized], 128, 4, want_status=True)
+        "-resize", geometry + ">", "-background", "#182a40", "-alpha", "remove", "-strip"]
+        + encoding + ["JPEG:" + normalized], 128, 4, want_status=True)
     if truncated or status != 0:
         raise ValueError("Image decoding failed")
     with open(normalized, "rb") as file:
-        data = file.read(IMAGE_BYTES + 1)
-    if not data or len(data) > IMAGE_BYTES:
+        data = file.read(output_bytes + 1)
+    if not data or len(data) > output_bytes:
         raise ValueError("Decoded image exceeds its limit")
     return data

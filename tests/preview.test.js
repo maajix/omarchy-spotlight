@@ -101,8 +101,13 @@ test("files ask the helper and keep private contents and odd names safe", () => 
     payload: { path: "/home/me/a #1?.png", dir: "/home/me" } }
   assert.deepEqual(Preview.need(row, ctx), { key: "file:/home/me/a #1?.png",
     args: ["preview-file", "/home/me/a #1?.png"] })
-  const image = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", size: 2048 } })
-  assert.equal(block(image, "image").source, "file:///home/me/a%20%231%3F.png")
+  const image = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", thumbnail: "/9j/AA==" } })
+  assert.equal(block(image, "image").source, "data:image/jpeg;base64,/9j/AA==")
+  for (const thumbnail of [undefined, "file:///home/me/private.jpg", "A".repeat(174768)]) {
+    const invalid = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", thumbnail } })
+    assert.equal(block(invalid, "image"), undefined)
+    assert.equal(block(invalid, "status").text, "Preview unavailable")
+  }
   const hidden = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", size: 10 } })
   assert.equal(block(hidden, "text"), undefined)
   assert.equal(block(hidden, "status").text, "Contents hidden for private files")
