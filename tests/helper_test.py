@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -3060,7 +3061,7 @@ class PreviewTests(unittest.TestCase):
         (self.home / "blob.bin").write_bytes(b"\x7fELF\x00\x01")
         self.assertEqual(self.call("preview-file", str(self.home / "blob.bin"))["kind"], "binary")
         (self.home / "pic.png").write_bytes(b"\x89PNG")
-        self.assertEqual(self.call("preview-file", str(self.home / "pic.png"))["kind"], "image")
+        self.assertEqual(self.call("preview-file", str(self.home / "pic.png"))["kind"], "binary")
         fifo = self.home / "pipe"
         os.mkfifo(fifo)
         self.assertEqual(self.call("preview-file", str(fifo))["kind"], "other")
@@ -3093,6 +3094,50 @@ class PreviewTests(unittest.TestCase):
             reply = self.call("preview-file", str(self.home / name))
             self.assertEqual(reply["kind"], "hidden", name)
             self.assertNotIn("SECRET", json.dumps(reply))
+
+    def test_image_preview_passes_only_the_opened_bytes_to_the_decoder(self):
+        image = self.home / "sample.png"
+        payload = b"\x89PNG\r\n\x1a\nexample"
+        image.write_bytes(payload)
+        alias = self.home / "album-entry"
+        alias.symlink_to(image)
+        jpeg = b"\xff\xd8\xfftest"
+
+        def normalize(original, output, run, *, geometry, output_bytes):
+            self.assertNotEqual(original, str(image))
+            self.assertEqual(Path(original).read_bytes(), payload)
+            self.assertEqual(geometry, "512x512")
+            self.assertEqual(output_bytes, HELPER.PREVIEW_THUMBNAIL_BYTES)
+            return jpeg
+
+        with mock.patch.object(HELPER, "normalize_image", side_effect=normalize):
+            reply = self.call("preview-file", str(alias))
+        self.assertEqual(reply["kind"], "image")
+        self.assertEqual(base64.b64decode(reply["thumbnail"]), jpeg)
+        self.assertNotIn(str(image), json.dumps(reply))
+
+    @unittest.skipUnless(shutil.which("magick"), "ImageMagick is not installed")
+    def test_image_preview_normalizes_a_real_png(self):
+        image = self.home / "image.png"
+        subprocess.run(["magick", "-size", "900x600", "xc:blue", str(image)], check=True)
+        result = subprocess.run([sys.executable, str(HELPER_PATH), "preview-file", str(image)],
+                                env=os.environ.copy(), check=True, capture_output=True, timeout=10)
+        reply = json.loads(result.stdout)
+        self.assertEqual(reply["kind"], "image")
+        jpeg = base64.b64decode(reply["thumbnail"], validate=True)
+        self.assertLessEqual(len(jpeg), HELPER.PREVIEW_THUMBNAIL_BYTES)
+        dimensions = subprocess.run(["magick", "identify", "-format", "%m %w %h", "JPEG:-"],
+                                    input=jpeg, check=True, capture_output=True).stdout
+        self.assertEqual(dimensions, b"JPEG 512 341")
+
+    def test_image_preview_fails_closed_when_decoder_unavailable(self):
+        image = self.home / "sample.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\nexample")
+        with mock.patch.object(HELPER, "normalize_image", side_effect=HELPER.Denied("decoder missing")):
+            reply = self.call("preview-file", str(image))
+        self.assertEqual(reply["kind"], "binary")
+        self.assertNotIn("thumbnail", reply)
+        self.assertNotIn("text", reply)
 
     def test_bad_paths_are_refused(self):
         for path in ("relative", "", "/" + "a" * HELPER.FILES_PATH_CHARS):

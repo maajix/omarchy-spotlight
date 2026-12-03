@@ -259,9 +259,10 @@ Item {
         horizontalAlignment: Image.AlignLeft
         // Theme icons load on the GUI thread: Quickshell's image:// providers
         // use QIcon, which isn't safe off the main thread (omacom/omarchy#16176).
-        // Pictures (file://) stay asynchronous.
+        // Bounded file thumbnails stay asynchronous.
         asynchronous: !String(source).startsWith("image://")
-        // Decoding is bounded by the pane, not by the file.
+        cache: !String(source).startsWith("data:")
+        // Fit decoded thumbnails to the available display size.
         sourceSize.width: Math.round(pane.width * Screen.devicePixelRatio)
         sourceSize.height: Math.round(Style.space(220) * Screen.devicePixelRatio)
       }

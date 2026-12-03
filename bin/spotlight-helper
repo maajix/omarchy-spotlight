@@ -25,6 +25,7 @@ files owned by us, which is what keeps a planted symlink, FIFO or device out.
 """
 
 from contextlib import nullcontext
+import base64
 import errno
 import fcntl
 import fnmatch
@@ -54,7 +55,7 @@ from urllib.parse import quote, urlsplit
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 from ai_artifacts import VALIDATORS as ARTIFACT_VALIDATORS, unsafe
 from system_metrics import snapshot as system_snapshot
-from gallery_images import fetch as fetch_gallery_image, IMAGE_BYTES
+from gallery_images import fetch as fetch_gallery_image, normalize as normalize_image, IMAGE_BYTES
 
 EUID = os.geteuid()
 ACTIVE_PROC = None
@@ -176,6 +177,7 @@ PREVIEW_CLIP_CHARS = 4000
 PREVIEW_DIR_ENTRIES = 24
 PREVIEW_DIR_COUNT = 1000
 PREVIEW_IMAGE_BYTES = 32 * 1024 * 1024
+PREVIEW_THUMBNAIL_BYTES = 128 * 1024
 PREVIEW_CMDLINE_BYTES = 4096
 PREVIEW_PROC_STAT_BYTES = 64 * 1024
 PREVIEW_LOG_LINES = 8
@@ -2314,84 +2316,127 @@ def _preview_secret_path(path):
         and not name.endswith(".pub")
 
 
-def _preview_secret(path):
-    """Files and folders whose contents are not put on screen just because the
-    cursor passed. File search follows symlinks, so a link is judged by both
-    its own name and what it points at."""
-    return _preview_secret_path(path) or _preview_secret_path(os.path.realpath(path))
+def _preview_opened_path(pointer):
+    path = os.readlink(pointer)
+    # A removed object no longer has a path we can apply the privacy rules to.
+    if not path.startswith("/") or path.endswith(" (deleted)"):
+        raise Denied("file is gone")
+    return path
+
+
+def _preview_thumbnail(source):
+    raw = source.read(PREVIEW_IMAGE_BYTES + 1)
+    if len(raw) > PREVIEW_IMAGE_BYTES:
+        return None
+    # The decoder can only see a private, bounded snapshot of the validated
+    # descriptor. It never receives the selected pathname.
+    with tempfile.TemporaryDirectory(prefix="spotlight-preview-") as directory:
+        original = os.path.join(directory, "input")
+        normalized = os.path.join(directory, "preview.jpg")
+        with open(original, "wb") as target:
+            target.write(raw)
+        try:
+            data = normalize_image(original, normalized, run_bounded,
+                                   geometry="512x512", output_bytes=PREVIEW_THUMBNAIL_BYTES)
+        except (Denied, OSError, ValueError):
+            return None
+    return base64.b64encode(data).decode("ascii")
 
 
 def cmd_preview_file(argv, browse=False):
-    """Metadata plus a bounded look inside one file or folder.
-
-    Only regular files are opened, and with O_NONBLOCK, so a FIFO or device
-    that matched a search can never stall the helper. Images are left for the
-    pane to decode at its own size; text is the first PREVIEW_TEXT_LINES lines
-    of the first PREVIEW_TEXT_BYTES bytes.
-    """
+    """Metadata plus a bounded look inside one file or folder."""
     if len(argv) != 1:
         raise Denied("preview-file takes one path")
     path = argv[0]
     if not path.startswith("/") or len(path) > FILES_PATH_CHARS or "\x00" in path:
         raise Denied("bad preview path")
     try:
-        info = os.stat(path)
+        # O_PATH pins the selected object without opening devices or FIFOs
+        # for I/O. Use its kernel-resolved path for the target privacy check.
+        pin = os.open(path, os.O_PATH | os.O_CLOEXEC)
     except OSError:
         raise Denied("file is gone") from None
-    mime = mimetypes.guess_type(path, strict=False)[0] or ""
-    out = {"modified": _preview_time(info.st_mtime), "size": info.st_size}
-    # Before anything that shows contents: a listing, an image or text.
-    if _preview_secret(path):
-        emit(dict(out, kind="hidden",
-                  description="Folder" if stat.S_ISDIR(info.st_mode) else mime or "Private file"))
-        return
-    if stat.S_ISDIR(info.st_mode):
-        # shortcut: browsing is capped by entry count and JSON size; add paging for full navigation.
-        entries, count = [], 0
-        try:
-            with os.scandir(path) as listing:
-                for entry in listing:
-                    count += 1
-                    if count > PREVIEW_DIR_COUNT:
-                        break
-                    try:
-                        is_dir = entry.is_dir()
-                    except OSError:
-                        is_dir = False
-                    entries.append({"name": clamp_text(entry.name, 200), "isDir": is_dir,
-                                    "path": entry.path})
-        except OSError:
-            raise Denied("folder cannot be read") from None
-        entries.sort(key=lambda e: (not e["isDir"], e["name"].lower()))
-        bounded, json_chars = [], 0
-        for entry in entries[:PREVIEW_DIR_COUNT if browse else PREVIEW_DIR_ENTRIES]:
-            json_chars += len(json.dumps(entry, ensure_ascii=False, separators=(",", ":"))) + 1
-            if json_chars > FILES_JSON_BUDGET_CHARS:
-                break
-            bounded.append(entry)
-        emit(dict(out, kind="dir", description="Folder", entries=bounded,
-                  count=min(count, PREVIEW_DIR_COUNT),
-                  more=count > PREVIEW_DIR_COUNT or (browse and len(bounded) < len(entries))))
-        return
-    if not stat.S_ISREG(info.st_mode):
-        emit(dict(out, kind="other", description="Special file"))
-        return
-    if mime.startswith("image/") and info.st_size <= PREVIEW_IMAGE_BYTES:
-        emit(dict(out, kind="image", description=mime))
-        return
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        pointer = "/proc/self/fd/%d" % pin
+        info = os.fstat(pin)
+        opened_path = _preview_opened_path(pointer)
+        mime = mimetypes.guess_type(opened_path, strict=False)[0] or ""
+        out = {"modified": _preview_time(info.st_mtime), "size": info.st_size}
+        folder = stat.S_ISDIR(info.st_mode)
+        if _preview_secret_path(os.path.normpath(path)) or _preview_secret_path(opened_path):
+            emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
+            return
+        if not (folder or stat.S_ISREG(info.st_mode)):
+            emit(dict(out, kind="other", description="Special file"))
+            return
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+        fd = os.open(pointer, flags | (os.O_DIRECTORY if folder else 0))
         try:
-            raw = os.read(fd, PREVIEW_TEXT_BYTES)
+            current = os.fstat(fd)
+            if (current.st_dev, current.st_ino, stat.S_IFMT(current.st_mode)) != (
+                    info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)):
+                raise Denied("file changed")
+            opened_path = _preview_opened_path("/proc/self/fd/%d" % fd)
+            mime = mimetypes.guess_type(opened_path, strict=False)[0] or ""
+            if _preview_secret_path(opened_path):
+                emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
+                return
+            out.update(modified=_preview_time(current.st_mtime), size=current.st_size)
+            if folder:
+                _preview_directory(fd, path, out, browse)
+            else:
+                _preview_regular_file(fd, mime, out)
         finally:
             os.close(fd)
     except OSError:
         raise Denied("file cannot be read") from None
+    finally:
+        os.close(pin)
+
+
+def _preview_directory(fd, path, out, browse):
+    entries, count = [], 0
+    with os.scandir(fd) as listing:
+        for entry in listing:
+            count += 1
+            if count > PREVIEW_DIR_COUNT:
+                break
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                is_dir = False
+            entries.append({"name": clamp_text(entry.name, 200), "isDir": is_dir,
+                            "path": os.path.join(path, entry.name)})
+    entries.sort(key=lambda e: (not e["isDir"], e["name"].lower()))
+    bounded, json_chars = [], 0
+    for entry in entries[:PREVIEW_DIR_COUNT if browse else PREVIEW_DIR_ENTRIES]:
+        json_chars += len(json.dumps(entry, ensure_ascii=False, separators=(",", ":"))) + 1
+        if json_chars > FILES_JSON_BUDGET_CHARS:
+            break
+        bounded.append(entry)
+    emit(dict(out, kind="dir", description="Folder", entries=bounded,
+              count=min(count, PREVIEW_DIR_COUNT),
+              more=count > PREVIEW_DIR_COUNT or (browse and len(bounded) < len(entries))))
+
+
+def _preview_regular_file(fd, mime, out):
+    if mime.startswith("image/"):
+        thumbnail = None
+        if mime in ("image/png", "image/jpeg") and out["size"] <= PREVIEW_IMAGE_BYTES:
+            with os.fdopen(fd, "rb", closefd=False) as source:
+                thumbnail = _preview_thumbnail(source)
+        if thumbnail:
+            emit(dict(out, kind="image", description=mime, thumbnail=thumbnail))
+        else:
+            emit(dict(out, kind="binary", description=mime))
+        return
+    info_size = out["size"]
+    raw = os.read(fd, PREVIEW_TEXT_BYTES)
     if b"\x00" in raw:
         emit(dict(out, kind="binary", description=mime or "Binary file"))
         return
     text = raw.decode("utf-8", "replace")
-    if info.st_size > len(raw):
+    if info_size > len(raw):
         # The read may have cut a line, or a character, in half.
         text = text.rpartition("\n")[0] or text
     lines = text.split("\n")
@@ -2399,7 +2444,7 @@ def cmd_preview_file(argv, browse=False):
              for line in lines[:PREVIEW_TEXT_LINES]]
     emit(dict(out, kind="text", description=mime or "Text", text="\n".join(shown).rstrip("\n"),
               lines=len(lines) - (1 if lines and lines[-1] == "" else 0),
-              truncated=info.st_size > len(raw) or len(lines) > PREVIEW_TEXT_LINES))
+              truncated=info_size > len(raw) or len(lines) > PREVIEW_TEXT_LINES))
 
 
 def cmd_clipboard_preview(argv):
