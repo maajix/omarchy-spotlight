@@ -56,11 +56,14 @@ def normalize(original, normalized, run, geometry="2560x1440", output_bytes=IMAG
         raise ValueError("Invalid image dimensions")
     if truncated or status != 0 or not 1 <= width <= 12000 or not 1 <= height <= 12000 or width * height > 32_000_000:
         raise ValueError("Image dimensions exceed their limit")
+    encoding = ["-quality", "90"]
+    if output_bytes < IMAGE_BYTES:
+        encoding += ["-define", "jpeg:extent=%d" % output_bytes]
     # JPEG's native scaled decoder avoids allocating the full camera-resolution raster.
     _, truncated, status = run(["magick"] + limits + ["-define", "jpeg:size=" + geometry,
         codec + ":" + original + "[0]", "-auto-orient",
-        "-resize", geometry + ">", "-background", "#182a40", "-alpha", "remove", "-strip", "-quality", "90",
-        "JPEG:" + normalized], 128, 4, want_status=True)
+        "-resize", geometry + ">", "-background", "#182a40", "-alpha", "remove", "-strip"]
+        + encoding + ["JPEG:" + normalized], 128, 4, want_status=True)
     if truncated or status != 0:
         raise ValueError("Image decoding failed")
     with open(normalized, "rb") as file:

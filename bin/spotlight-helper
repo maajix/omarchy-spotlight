@@ -2377,7 +2377,8 @@ def cmd_preview_file(argv, browse=False):
                     info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)):
                 raise Denied("file changed")
             opened_path = _preview_opened_path("/proc/self/fd/%d" % fd)
-            mime = mimetypes.guess_type(opened_path, strict=False)[0] or ""
+            mime = (mimetypes.guess_type(opened_path, strict=False)[0]
+                    or mimetypes.guess_type(path, strict=False)[0] or "")
             if _preview_secret_path(opened_path):
                 emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
                 return

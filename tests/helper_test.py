@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import select
 import shutil
 import signal
@@ -3129,6 +3130,25 @@ class PreviewTests(unittest.TestCase):
         dimensions = subprocess.run(["magick", "identify", "-format", "%m %w %h", "JPEG:-"],
                                     input=jpeg, check=True, capture_output=True).stdout
         self.assertEqual(dimensions, b"JPEG 512 341")
+
+        target = self.home / "extensionless"
+        image.rename(target)
+        image.symlink_to(target)
+        linked = self.call("preview-file", str(image))
+        self.assertEqual(linked["kind"], "image")
+        self.assertEqual(linked["description"], "image/png")
+
+    @unittest.skipUnless(shutil.which("magick"), "ImageMagick is not installed")
+    def test_detailed_image_previews_fit_the_thumbnail_budget(self):
+        pixels = b"P6\n512 512\n255\n" + random.Random(0).randbytes(512 * 512 * 3)
+        for extension in ("png", "jpg"):
+            with self.subTest(extension=extension):
+                image = self.home / ("detail." + extension)
+                subprocess.run(["magick", "PPM:-", "-quality", "95", str(image)], input=pixels, check=True)
+                reply = self.call("preview-file", str(image))
+                self.assertEqual(reply["kind"], "image")
+                jpeg = base64.b64decode(reply["thumbnail"], validate=True)
+                self.assertLessEqual(len(jpeg), HELPER.PREVIEW_THUMBNAIL_BYTES)
 
     def test_image_preview_fails_closed_when_decoder_unavailable(self):
         image = self.home / "sample.png"
