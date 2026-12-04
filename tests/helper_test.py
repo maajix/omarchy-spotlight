@@ -785,16 +785,12 @@ class HelperTests(unittest.TestCase):
             finally:
                 os.close(fd)
 
-    def _run_cmd_files(self, lines_bytes):
-        original = HELPER.run_bounded
-        HELPER.run_bounded = lambda argv, cap, deadline: (lines_bytes, False)
-        try:
-            with tempfile.TemporaryDirectory() as directory:
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    HELPER.cmd_files([directory, "Downloads"])
-        finally:
-            HELPER.run_bounded = original
+    def _run_cmd_files(self, records, directory="/", truncated=False):
+        with mock.patch.object(HELPER, "run_bounded", return_value=(records, truncated)) as run:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                HELPER.cmd_files([directory, "Downloads"])
+        self.assertIn("--print0", run.call_args.args[0])
         return buf.getvalue()
 
     def _assert_payload_fits_qml(self, payload):
@@ -816,9 +812,10 @@ class HelperTests(unittest.TestCase):
         # real-world paths can clear that ceiling well before FILES_COUNT
         # does - this is what used to make loadFiles silently fall back to
         # an empty list.
-        long_lines = "\n".join(
-            "/home/user/" + "x" * 580 + "-Downloads-%04d" % i for i in range(400)
-        ).encode("utf-8") + b"\n"
+        long_lines = b"\x00".join(
+            ("/home/user/" + "x" * 580 + "-Downloads-%04d" % i).encode("utf-8")
+            for i in range(400)
+        ) + b"\x00"
         parsed = self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
         self.assertLess(len(parsed["files"]), 400)
 
@@ -832,7 +829,8 @@ class HelperTests(unittest.TestCase):
         line = (
             "/home/user/" + "/".join([control_component] * 3) + "/Downloads%04d"
         )
-        long_lines = "\n".join(line % i for i in range(400)).encode("utf-8") + b"\n"
+        long_lines = b"\x00".join(
+            (line % i).encode("utf-8") for i in range(400)) + b"\x00"
         self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
 
     def test_files_json_stays_under_the_qml_payload_ceiling_with_non_bmp_paths(self):
@@ -845,38 +843,62 @@ class HelperTests(unittest.TestCase):
         # actually exercise the margin this test exists to protect.
         emoji_component = "\U0001F600" * 450  # U+1F600, outside the BMP
         line = "/home/user/" + emoji_component + "/Downloads%04d"
-        long_lines = "\n".join(line % i for i in range(400)).encode("utf-8") + b"\n"
+        long_lines = b"\x00".join(
+            (line % i).encode("utf-8") for i in range(400)) + b"\x00"
         parsed = self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
         self.assertLess(len(parsed["files"]), 400)
 
-    def test_files_truncated_output_drops_the_last_line(self):
-        original = HELPER.run_bounded
-        # A path that would otherwise parse as a perfectly normal hit - the
-        # point is that `truncated=True` alone is enough to drop it, since a
-        # cut mid-path is indistinguishable from a clean one from here.
-        HELPER.run_bounded = lambda argv, cap, deadline: (
-            b"/home/user/real-hit\n/home/user/maybe-cut-off",
-            True,
-        )
-        try:
-            with tempfile.TemporaryDirectory() as directory:
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    HELPER.cmd_files([directory, "hit"])
-        finally:
-            HELPER.run_bounded = original
-
-        parsed = json.loads(buf.getvalue())
-        paths = [f["path"] for f in parsed["files"]]
-        self.assertIn("/home/user/real-hit", paths)
-        self.assertNotIn("/home/user/maybe-cut-off", paths)
+    def test_files_keeps_only_complete_records_even_after_truncation(self):
+        for records in (b"/real-hit\x00/maybe-cut-off", b"/real-hit\x00"):
+            parsed = json.loads(self._run_cmd_files(records, truncated=True))
+            self.assertEqual([f["path"] for f in parsed["files"]], ["/real-hit"])
 
     def test_file_results_carry_sha256_path_fingerprints(self):
-        parsed = json.loads(self._run_cmd_files(b"/home/user/report.txt\n"))
+        parsed = json.loads(self._run_cmd_files(b"/home/user/report.txt\x00"))
         self.assertEqual(
             parsed["files"][0]["id"],
             hashlib.sha256(b"/home/user/report.txt").hexdigest(),
         )
+
+    def test_files_keep_filenames_that_contain_newlines(self):
+        # A newline is a legal filename character. Under NUL framing the path
+        # stays one whole record; splitting on "\n" used to tear it into
+        # fragments that reassembled as other, real paths.
+        parsed = json.loads(self._run_cmd_files(b"/home/user/odd\nname.txt\x00"))
+        self.assertEqual([f["path"] for f in parsed["files"]], ["/home/user/odd\nname.txt"])
+
+    def test_files_drop_a_torn_tail_even_without_the_truncated_flag(self):
+        # The byte cap can cut the last record mid-write; only NUL-terminated
+        # records are complete, whatever the flag says.
+        parsed = json.loads(self._run_cmd_files(b"/home/user/real\x00/home/user/cut"))
+        self.assertEqual([f["path"] for f in parsed["files"]], ["/home/user/real"])
+
+    def test_files_rejects_unexpected_and_lossy_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scope = os.fsencode(directory)
+            records = [
+                b"relative/fragment",
+                scope + b"-sibling/unrelated.txt",
+                scope + b"/../outside.txt",
+                scope + b"/invalid-\xff.txt",
+                scope + b"/valid-\xef\xbf\xbd.txt",
+                b"",
+            ]
+            parsed = json.loads(self._run_cmd_files(b"\x00".join(records), directory))
+        self.assertEqual([f["path"] for f in parsed["files"]], [directory + "/valid-�.txt"])
+
+    @unittest.skipUnless(shutil.which("fd"), "fd is required for an actual search")
+    def test_fd_keeps_a_newline_filename_and_search_root_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "actual").mkdir()
+            (root / "actual" / "report\nnotes.txt").touch()
+            (root / "alias").symlink_to(root / "actual", target_is_directory=True)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                HELPER.cmd_files([str(root / "alias"), "report"])
+        self.assertEqual([item["path"] for item in json.loads(out.getvalue())["files"]],
+                         [str(root / "alias" / "report\nnotes.txt")])
 
     def test_deadline_reaps_the_process_group(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3164,19 +3186,83 @@ class PreviewTests(unittest.TestCase):
             self.assertFalse(self.call("preview-file", path)["ok"], path)
         self.assertEqual(self.call("preview-file", str(self.home / "gone"))["error"], "file is gone")
 
-    def test_clipboard_preview_requires_the_title_the_user_saw(self):
+    def test_clipboard_tokens_follow_exact_entries_and_expire_when_history_is_cleared(self):
+        state = self.home / ".local" / "state" / "omarchy"
+        state.mkdir(parents=True)
+        history = state / "clipboard-history.json"
+        entries = [{"type": "text", "text": "first\nsecond"}, {"type": "text", "text": "x" * 9000}]
+        history.write_text(json.dumps(entries))
+        listing = self.call("read-clipboard")
+        self.assertTrue(listing["ok"])
+        first, second = [item["token"] for item in listing["items"]]
+        self.assertTrue(HELPER.CLIP_TOKEN_RE.fullmatch(first))
+        self.assertEqual(set(state.iterdir()), {history})
+
+        # A reordered list and an entry with the same flattened title are distinct cases.
+        history.write_text(json.dumps([{"type": "text", "text": "first second"}, *reversed(entries)]))
+        with mock.patch.object(HELPER, "read_stdin", return_value=listing["key"].encode()):
+            reply = self.call("clipboard-preview", first)
+            self.assertEqual((reply["text"], reply["lines"], reply["truncated"]), ("first\nsecond", 2, False))
+            long = self.call("clipboard-preview", second)
+            self.assertEqual(len(long["text"]), HELPER.PREVIEW_LINE_CHARS)
+            self.assertTrue(long["truncated"])
+            self.assertEqual(long["chars"], 9000)
+            self.assertFalse(self.call("clipboard-preview", "0")["ok"])
+            self.assertFalse(self.call("clipboard-preview", "f" * 64)["ok"])
+            self.assertFalse(self.call("clipboard-preview", first, "extra")["ok"])
+            with mock.patch.object(HELPER.subprocess, "run") as copy:
+                self.assertEqual(self.call("clipboard-copy", first)["copied"], 12)
+            self.assertEqual(copy.call_args.args[0], ["wl-copy"])
+            self.assertEqual(copy.call_args.kwargs["input"], b"first\nsecond")
+            history.write_text("[]")
+            self.assertFalse(self.call("clipboard-preview", first)["ok"])
+            self.assertFalse(self.call("clipboard-copy", first)["ok"])
+        history.write_text(json.dumps(entries))
+        fresh = self.call("read-clipboard")
+        self.assertNotEqual(fresh["items"][0]["token"], first)
+        with mock.patch.object(HELPER, "read_stdin", return_value=fresh["key"].encode()):
+            self.assertFalse(self.call("clipboard-preview", first)["ok"])
+
+    def test_clipboard_copy_preserves_utf8_at_the_size_cap(self):
         state = self.home / ".local" / "state" / "omarchy"
         state.mkdir(parents=True)
         (state / "clipboard-history.json").write_text(json.dumps(
-            [{"type": "text", "text": "first\nsecond"}, {"type": "text", "text": "x" * 9000}]))
-        reply = self.call("clipboard-preview", "0", "first second")
-        self.assertEqual((reply["text"], reply["lines"], reply["truncated"]), ("first\nsecond", 2, False))
-        self.assertEqual(self.call("clipboard-preview", "0", "other")["error"], "clipboard entry changed")
-        self.assertFalse(self.call("clipboard-preview", "9", "x")["ok"])
-        long = self.call("clipboard-preview", "1", "x" * HELPER.CLIP_TITLE_CHARS + "…")
-        self.assertEqual(len(long["text"]), HELPER.PREVIEW_LINE_CHARS)
-        self.assertTrue(long["truncated"])
-        self.assertEqual(long["chars"], 9000)
+            [{"type": "text", "text": "a" * (HELPER.CLIP_TEXT_BYTES - 1) + "é"}]))
+        listing = self.call("read-clipboard")
+        with mock.patch.object(HELPER, "read_stdin", return_value=listing["key"].encode()), \
+                mock.patch.object(HELPER.subprocess, "run") as copy:
+            reply = self.call("clipboard-copy", listing["items"][0]["token"])
+        self.assertEqual(reply["copied"], HELPER.CLIP_TEXT_BYTES - 1)
+        self.assertEqual(copy.call_args.kwargs["input"], b"a" * (HELPER.CLIP_TEXT_BYTES - 1))
+
+    def test_hidden_files_need_an_explicit_reveal(self):
+        docker = self.home / ".docker"
+        docker.mkdir()
+        (docker / "config.json").write_text('{"auths": {"registry.example": "dGVzdA=="}}')
+        locked = self.call("preview-file", str(docker / "config.json"))
+        self.assertEqual(locked["kind"], "hidden")
+        self.assertEqual(locked.get("revealable"), True)
+        self.assertNotIn("text", locked)
+        alias = self.home / "config-alias.json"
+        alias.symlink_to(docker / "config.json")
+        self.assertEqual(self.call("preview-file", str(alias))["kind"], "hidden")
+        revealed = self.call("reveal-file", str(docker / "config.json"))
+        self.assertEqual(revealed["kind"], "text")
+        self.assertIn("registry.example", revealed["text"])
+        (self.home / ".gitconfig").write_text("[user]")
+        self.assertEqual(self.call("preview-file", str(self.home / ".gitconfig"))["kind"], "hidden")
+        self.assertEqual(self.call("reveal-file", str(self.home / ".gitconfig"))["kind"], "text")
+        # A denylisted secret stays hidden even with the explicit reveal.
+        ssh = self.home / ".ssh"
+        ssh.mkdir(mode=0o700)
+        (ssh / "id_ed25519").write_text("secret")
+        secret = self.call("reveal-file", str(ssh / "id_ed25519"))
+        self.assertEqual(secret["kind"], "hidden")
+        self.assertNotEqual(secret.get("revealable"), True)
+        self.assertNotIn("text", secret)
+        # Non-hidden files never needed the reveal in the first place.
+        (self.home / "notes.txt").write_text("plain")
+        self.assertEqual(self.call("preview-file", str(self.home / "notes.txt"))["kind"], "text")
 
     def test_ssh_preview_reads_the_first_matching_values(self):
         (self.home / ".ssh").mkdir(mode=0o700)

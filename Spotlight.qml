@@ -460,6 +460,7 @@ Item {
     root.clipboardRows = []
     root.clipboardFor = ""
     root.tldrPage = null
+    root.revealedPath = ""
     // The panel appears under wherever the pointer already is. Hold the cursor
     // for the same beat a keystroke would, so opening over a row does not hand
     // it the selection before the first character is typed.
@@ -524,14 +525,14 @@ Item {
     clipboardProc.running = false
     tldrProc.running = false
     root.resetFolders()
-    previewDebounce.stop()
-    root.stopPreviewProcess()
+    root.cancelPreviewRequest()
     root.preview = null
     root.previewData = null
     root.resetView("")
     root.clipboardRows = []
     root.clipboardFor = ""
     root.tldrPage = null
+    root.revealedPath = ""
   }
 
   function refreshSettings() {
@@ -1442,11 +1443,8 @@ Item {
     return null
   }
 
-  // Only the one-line titles are held here. A clipboard history is the last
-  // thing that should be resident in a process that outlives the query — it is
-  // where tokens and passwords end up — so the bodies stay on disk and the
-  // helper pipes the chosen one straight into wl-copy without it ever crossing
-  // back into the shell.
+  // Keep the list to titles and tokens. The helper resolves the selected body
+  // for copy or a bounded preview.
   function clipboardResultRows(q) {
     var target = root.clipboardSearchTarget(q)
     if (!target || root.clipboardFor !== String(q || "").trim()) return []
@@ -1461,7 +1459,7 @@ Item {
         primaryLabel: "Copy to clipboard",
         matchText: target.pattern,
         resultType: "clipboard",
-        payload: { index: ranked[i].index, title: ranked[i].title }
+        payload: { token: ranked[i].token, key: ranked[i].key }
       }))
     }
     return out
@@ -2038,14 +2036,12 @@ Item {
 
     case "clipcopy":
       root.dismiss()
-      // The body was never loaded, so the helper is told which entry to copy
-      // rather than what to copy. It re-reads the history under the same
-      // bounds, re-identifies the row by the title the user actually saw — the
-      // list may have shifted since — and pipes it to wl-copy itself.
       clipCopyProc.running = false
-      clipCopyProc.command = root.helperArgv([
-        "clipboard-copy", String(r.payload.index), String(r.payload.title || "")])
+      clipCopyProc.stdinEnabled = true
+      clipCopyProc.command = root.helperArgv(["clipboard-copy", r.payload.token])
       clipCopyProc.running = true
+      clipCopyProc.write(r.payload.key)
+      clipCopyProc.stdinEnabled = false
       break
 
     case "reminder":
@@ -2232,18 +2228,19 @@ Item {
   }
 
   function loadClipboard(raw, forQuery) {
-    if (forQuery !== String(root.query || "").trim()) return
+    if (!root.opened || forQuery !== String(root.query || "").trim()) return
     var reply = root.helperReply(raw)
-    var list = (reply && Array.isArray(reply.items)) ? reply.items : []
+    var list = reply && Preview.validClipboardId(reply.key) && Array.isArray(reply.items) ? reply.items : []
     var out = []
     for (var i = 0; i < list.length; i++) {
       var item = list[i]
-      if (!item || typeof item.title !== "string" || !item.title) continue
-      out.push({ index: Util.clamp(item.index, 0, 1000), title: item.title })
+      if (!item || typeof item.title !== "string" || !item.title || !Preview.validClipboardId(item.token)) continue
+      out.push({ index: Util.clamp(item.index, 0, 1000), title: item.title,
+                 token: item.token, key: reply.key })
     }
     root.clipboardRows = out
     root.clipboardFor = forQuery
-    if (root.opened) root.rebuild()
+    root.rebuild()
   }
 
   function loadTldr(raw, forQuery) {
@@ -2307,6 +2304,32 @@ Item {
   property var previewData: null
   property bool previewQueued: false
   property var previewProcess: null
+  property string revealedPath: ""
+  readonly property string previewFilePath: {
+    var row = root.opened && root.previewShown && root.cursorActive && !root.folderPath
+      ? root.selectedRow() : null
+    return row && row.kind === "file" && row.payload ? row.payload.path : ""
+  }
+  onPreviewFilePathChanged: root.clearFileReveal()
+
+  function revealSelectedFile() {
+    var path = root.previewFilePath
+    var data = root.previewData
+    if (!path || !data || data.key !== "file:" + path || data.state !== "ready"
+        || !data.reply || data.reply.kind !== "hidden" || data.reply.revealable !== true) return false
+    root.revealedPath = path
+    root.updatePreview()
+    return true
+  }
+
+  function clearFileReveal() {
+    if (!root.revealedPath) return
+    root.revealedPath = ""
+    root.cancelPreviewRequest()
+    root.previewData = null
+    root.preview = null
+    root.schedulePreview()
+  }
   readonly property bool previewShown: panel.visible && root.settings.previewPane !== false
     && !root.aiActive && panel.width >= Style.space(960)
 
@@ -2322,7 +2345,7 @@ Item {
   function previewContext() {
     return { defaultCurrency: root.settings.defaultCurrency,
              currencyRates: root.settings.currencyRates !== false,
-             formatNumber: Units.formatNumber }
+             formatNumber: Units.formatNumber, revealedPath: root.revealedPath }
   }
 
   // Window rows carry the Wayland handle; where it sits comes from Hyprland
@@ -2359,7 +2382,7 @@ Item {
     if (!root.previewShown) {
       root.preview = null
       root.previewData = null
-      previewDebounce.stop()
+      root.cancelPreviewRequest()
       return
     }
     var r = root.cursorActive ? root.selectedRow() : null
@@ -2368,28 +2391,27 @@ Item {
     var need = r ? Preview.need(r, ctx) : null
     if (!need) {
       root.previewData = null
-      previewDebounce.stop()
+      root.cancelPreviewRequest()
     } else if (!root.previewData || root.previewData.key !== need.key) {
+      root.cancelPreviewRequest()
       root.previewData = { key: need.key, state: "loading", reply: null }
-      previewDebounce.args = need.args
-      previewDebounce.key = need.key
+      previewDebounce.request = need
       previewDebounce.restart()
     }
     root.preview = r ? Preview.build(r, ctx, root.previewData) : null
   }
 
-  function stopPreviewProcess() {
+  function cancelPreviewRequest() {
+    previewDebounce.stop()
+    previewDebounce.request = null
     var proc = root.previewProcess
     root.previewProcess = null
     if (proc) proc.running = false
   }
 
-  // A run that was cancelled may still answer; its reply counts only if it is
-  // a whole one, never as a failure for the run that replaced it.
   function loadPreview(raw, key, current) {
-    if (!root.previewData || root.previewData.key !== key) return
+    if (!current || !root.opened || !root.previewData || root.previewData.key !== key) return
     var reply = root.helperReply(raw)
-    if (!reply && !current) return
     root.previewData = { key: key, state: reply ? "ready" : "error", reply: reply }
     root.updatePreview()
   }
@@ -2432,6 +2454,7 @@ Item {
   // Query changes fan out to the async providers on a short debounce so a
   // fast typist does not spawn a process per keystroke.
   onQueryChanged: {
+    root.clearFileReveal()
     root.resetFolders()
     if (root.query !== root.aiQuery) root.aiActive = false
     root.armedKey = ""
@@ -2452,15 +2475,12 @@ Item {
     // The clipboard list is fetched while a clipboard query is on screen and
     // dropped the moment it is not, so the titles are resident for the length
     // of the query rather than the length of the session.
-    var clipboardTarget = root.clipboardSearchTarget(q)
-    if (clipboardTarget) {
+    root.clipboardRows = []
+    root.clipboardFor = ""
+    if (root.clipboardSearchTarget(q)) {
       clipboardDebounce.forQuery = q
       clipboardDebounce.restart()
-    } else {
-      clipboardDebounce.stop()
-      if (root.clipboardRows.length > 0) root.clipboardRows = []
-      root.clipboardFor = ""
-    }
+    } else clipboardDebounce.stop()
 
     // Any query change drops the page; loadTldr only stores a reply for the current query.
     root.tldrPage = null
@@ -2575,20 +2595,23 @@ Item {
   Timer {
     id: previewDebounce
     interval: 120
-    property var args: []
-    property string key: ""
+    property var request: null
     onTriggered: {
-      root.stopPreviewProcess()
-      if (!root.opened) return
-      var proc = previewProcessComponent.createObject(root, {
-        key: previewDebounce.key, args: previewDebounce.args
-      })
+      var next = request
+      request = null
+      if (!root.opened || !next) return
+      var proc = previewProcessComponent.createObject(root, { key: next.key, args: next.args })
       if (!proc) {
-        root.loadPreview("", previewDebounce.key, true)
+        root.loadPreview("", next.key, true)
         return
       }
       root.previewProcess = proc
+      proc.stdinEnabled = !!next.stdin
       proc.running = true
+      if (next.stdin) {
+        proc.write(next.stdin)
+        proc.stdinEnabled = false
+      }
     }
   }
 
@@ -3233,6 +3256,11 @@ Item {
                 event.accepted = true
                 return
               }
+            }
+            if (event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier
+                && root.revealSelectedFile()) {
+              event.accepted = true
+              return
             }
             var down = event.key === Qt.Key_Down
               || (event.key === Qt.Key_N && event.modifiers === Qt.ControlModifier)
