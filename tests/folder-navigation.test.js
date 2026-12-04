@@ -194,3 +194,32 @@ test("a new left selection ends folder browsing", () => {
   assert.equal(root.navigatingResults, true)
   assert.equal(root.scheduled, true)
 })
+
+test("Ctrl+R applies only to a locked preview of the current selection", () => {
+  const {root, key} = keyboard()
+  Object.assign(root, {
+    previewFilePath: "/parent/.sample",
+    revealedPath: "",
+    updatePreview() { this.updated = true },
+    cancelPreviewRequest() { this.cancelled = true },
+    schedulePreview() { this.scheduled = true }
+  })
+  for (const name of ["revealSelectedFile", "clearFileReveal"]) {
+    const match = source.match(new RegExp("  function " + name + "\\(\\) \\{([\\s\\S]*?)\\n  \\}"))
+    assert.ok(match, name)
+    root[name] = new Function("root", "return function() {" + match[1] + "}")(root)
+  }
+  const locked = {state: "ready", reply: {kind: "hidden", revealable: true}}
+  root.previewData = {...locked, key: "file:/parent/.previous"}
+  assert.equal(key("R", 1).accepted, false)
+  root.previewData = {...locked, key: "file:" + root.previewFilePath}
+  assert.equal(key("R", 1).accepted, true)
+  assert.equal(root.revealedPath, root.previewFilePath)
+  assert.equal(root.updated, true)
+
+  root.clearFileReveal()
+  assert.equal(root.revealedPath, "")
+  assert.equal(root.previewData, null)
+  assert.equal(root.cancelled, true)
+  assert.equal(root.scheduled, true)
+})

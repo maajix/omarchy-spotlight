@@ -31,6 +31,7 @@ import fcntl
 import fnmatch
 import glob
 import hashlib
+import hmac
 import ipaddress
 import json
 import math
@@ -83,6 +84,7 @@ USAGE_CONTEXT_RE = re.compile(
 CLIP_ENTRIES = 200
 CLIP_TITLE_CHARS = 120
 CLIP_TEXT_BYTES = 1024 * 1024
+CLIP_TOKEN_RE = re.compile(r"[0-9a-f]{64}")
 
 SUGGEST_BYTES = 64 * 1024
 SUGGEST_DEADLINE = 3.0
@@ -1724,55 +1726,54 @@ def _clipboard_entries():
         text = item.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
-        out.append(text)
+        try:
+            raw = text.encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        out.append((text, raw))
     return out
 
 
-def cmd_read_clipboard():
-    """Titles only.
+def _clipboard_entry(argv):
+    # The per-listing HMAC key arrives over stdin. A process listing only sees the token.
+    if len(argv) != 1 or not CLIP_TOKEN_RE.fullmatch(argv[0]):
+        raise Denied("expected one clipboard token")
+    secret = read_stdin(64).decode("ascii", "replace")
+    if not CLIP_TOKEN_RE.fullmatch(secret):
+        raise Denied("bad clipboard key")
+    key = bytes.fromhex(secret)
+    for text, raw in _clipboard_entries():
+        if hmac.compare_digest(hmac.digest(key, raw, "sha256").hex(), argv[0]):
+            return text, raw
+    raise Denied("clipboard entry is gone")
 
-    The full clipboard text is deliberately left on disk: a history holding
-    tokens and passwords has no business being resident in a shell process
-    that outlives the query. `clipboard-copy` re-reads the one entry the user
-    picked and pipes it straight to wl-copy, so it never crosses this boundary.
-    """
-    entries = _clipboard_entries()
+
+def cmd_read_clipboard():
+    """List bounded titles and opaque tokens; keep the bodies in the source history."""
+    key = os.urandom(32)
     rows = []
-    for index, text in enumerate(entries):
+    for index, (text, raw) in enumerate(_clipboard_entries()):
         flat = re.sub(r"\s+", " ", text).strip()
-        if not flat:
-            continue
         title = flat[:CLIP_TITLE_CHARS] + ("…" if len(flat) > CLIP_TITLE_CHARS else "")
-        rows.append({"index": index, "title": title, "bytes": len(text.encode("utf-8"))})
-    emit({"items": rows})
+        rows.append({"index": index, "title": title, "bytes": len(raw),
+                     "token": hmac.digest(key, raw, "sha256").hex()})
+    emit({"items": rows, "key": key.hex()})
 
 
 def cmd_clipboard_copy(argv):
-    if len(argv) != 2:
-        raise Denied("clipboard-copy takes an index and a title")
-    index = clamp_int(argv[0], 0, CLIP_ENTRIES - 1, -1)
-    if index < 0:
-        raise Denied("bad clipboard index")
-    entries = _clipboard_entries()
-    if index >= len(entries):
-        raise Denied("clipboard entry is gone")
-    text = entries[index]
-    # The history may have shifted between listing and activation, so the row
-    # the user actually saw is re-identified by its title before anything is
-    # put on the clipboard.
-    flat = re.sub(r"\s+", " ", text).strip()
-    expected = flat[:CLIP_TITLE_CHARS] + ("…" if len(flat) > CLIP_TITLE_CHARS else "")
-    if expected != argv[1]:
-        raise Denied("clipboard entry changed")
-    payload = text.encode("utf-8")[:CLIP_TEXT_BYTES]
+    _, raw = _clipboard_entry(argv)
+    payload = raw
+    if len(raw) > CLIP_TEXT_BYTES:
+        # The source is valid UTF-8; only a trailing partial character can be lost.
+        payload = raw[:CLIP_TEXT_BYTES].decode("utf-8", "ignore").encode("utf-8")
     # Not run_bounded: wl-copy forks a daemon that has to outlive this call in
     # order to serve the selection, and tearing down the process group would
     # take that daemon with it. A plain bounded wait on the parent is right
     # here — the input is a fixed size and the argv has no operands at all.
     try:
         subprocess.run(["wl-copy"], input=payload, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=5)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+                       stderr=subprocess.DEVNULL, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
         raise Denied("wl-copy failed: %s" % type(exc).__name__)
     emit({"copied": len(payload)})
 
@@ -2248,34 +2249,34 @@ def cmd_files(argv):
     # sensitive either.
     terms = pattern.split()[:FILES_MAX_TERMS]
     fd_argv = ["fd", "--hidden", "--follow", "--one-file-system", "--ignore-case",
-               "--exclude", ".git", "--exclude", "node_modules", "--exclude", ".cache",
-               "--max-results", str(FILES_COUNT)]
+               "--print0", "--exclude", ".git", "--exclude", "node_modules",
+               "--exclude", ".cache", "--max-results", str(FILES_COUNT)]
     for term in terms[1:]:
         fd_argv += ["--and", term]
     fd_argv += ["--", terms[0], directory]
 
-    raw, truncated = run_bounded(fd_argv, FILES_BYTES, FILES_DEADLINE)
+    raw, _ = run_bounded(fd_argv, FILES_BYTES, FILES_DEADLINE)
 
-    lines = raw.decode("utf-8", "replace").split("\n")
-    if truncated:
-        # run_bounded truncates two ways - the byte cap, or the deadline
-        # tearing the process group down mid-write - and either can land
-        # mid-path. Whether that clean-looking last line is really complete
-        # or was just cut on a lucky boundary is not knowable from here, so
-        # it is dropped rather than risk emitting a path that was never
-        # real - one fewer candidate costs nothing this deep in the pool.
-        lines = lines[:-1]
-
+    # NUL framing preserves newlines and excludes an unterminated tail.
+    scope = [part for part in directory.split("/") if part and part != "."]
     rows = []
     json_chars = 0
-    for line in lines:
+    for record in raw.split(b"\x00")[:-1]:
         if len(rows) >= FILES_COUNT:
             break
-        if not line or len(line) > FILES_PATH_CHARS:
+        if not record.startswith(b"/"):
+            continue
+        try:
+            line = record.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if len(line) > FILES_PATH_CHARS:
             continue
         is_dir = line.endswith("/")
         path = line[:-1] if is_dir else line
-        if not path:
+        parts = [part for part in path.split("/") if part and part != "."]
+        relative = parts[len(scope):]
+        if parts[:len(scope)] != scope or not relative or ".." in relative:
             continue
         slash = path.rfind("/")
         name = path[slash + 1:] if slash >= 0 else path
@@ -2316,6 +2317,18 @@ def _preview_secret_path(path):
         and not name.endswith(".pub")
 
 
+def _preview_is_hidden(path):
+    """True when any component of the path is a dotfile or dot-directory.
+
+    Tools keep credentials in dot-directories no name denylist can
+    enumerate - Docker's config.json among them - so a hidden file shows
+    metadata only until the user asks for its contents with an explicit
+    reveal.
+    """
+    return any(part.startswith(".") and part not in (".", "..")
+               for part in path.split("/"))
+
+
 def _preview_opened_path(pointer):
     path = os.readlink(pointer)
     # A removed object no longer has a path we can apply the privacy rules to.
@@ -2343,8 +2356,13 @@ def _preview_thumbnail(source):
     return base64.b64encode(data).decode("ascii")
 
 
-def cmd_preview_file(argv, browse=False):
-    """Metadata plus a bounded look inside one file or folder."""
+def cmd_preview_file(argv, browse=False, reveal=False):
+    """Metadata plus a bounded look inside one file or folder.
+
+    `reveal` is the explicit user action for hidden paths: without it a file
+    under any dot-directory shows metadata only, never contents. Secret
+    denylist paths stay hidden either way.
+    """
     if len(argv) != 1:
         raise Denied("preview-file takes one path")
     path = argv[0]
@@ -2369,6 +2387,9 @@ def cmd_preview_file(argv, browse=False):
         if not (folder or stat.S_ISREG(info.st_mode)):
             emit(dict(out, kind="other", description="Special file"))
             return
+        if not reveal and not folder and (_preview_is_hidden(path) or _preview_is_hidden(opened_path)):
+            emit(dict(out, kind="hidden", revealable=True, description=mime or "Hidden file"))
+            return
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
         fd = os.open(pointer, flags | (os.O_DIRECTORY if folder else 0))
         try:
@@ -2381,6 +2402,12 @@ def cmd_preview_file(argv, browse=False):
                     or mimetypes.guess_type(path, strict=False)[0] or "")
             if _preview_secret_path(opened_path):
                 emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
+                return
+            if not reveal and not folder and _preview_is_hidden(opened_path):
+                # The object the descriptor resolved to is hidden even though
+                # the selected path was not: the reveal gate follows the file
+                # that is actually about to be read.
+                emit(dict(out, kind="hidden", revealable=True, description=mime or "Hidden file"))
                 return
             out.update(modified=_preview_time(current.st_mtime), size=current.st_size)
             if folder:
@@ -2449,26 +2476,13 @@ def _preview_regular_file(fd, mime, out):
 
 
 def cmd_clipboard_preview(argv):
-    """One history entry, bounded, for the pane while its row is selected.
-
-    The same re-identification as clipboard-copy: the entry is looked up by
-    index and must still carry the title the user saw.
-    """
-    if len(argv) != 2:
-        raise Denied("clipboard-preview takes an index and a title")
-    index = clamp_int(argv[0], 0, CLIP_ENTRIES - 1, -1)
-    entries = _clipboard_entries()
-    if index < 0 or index >= len(entries):
-        raise Denied("clipboard entry is gone")
-    text = entries[index]
-    flat = re.sub(r"\s+", " ", text).strip()
-    if flat[:CLIP_TITLE_CHARS] + ("…" if len(flat) > CLIP_TITLE_CHARS else "") != argv[1]:
-        raise Denied("clipboard entry changed")
-    lines = text.split("\n")
+    text, _ = _clipboard_entry(argv)
+    lines = text.split("\n", PREVIEW_TEXT_LINES)
     excerpt = "\n".join(clamp_text(line, PREVIEW_LINE_CHARS) for line in lines[:PREVIEW_TEXT_LINES])
     excerpt = excerpt[:PREVIEW_CLIP_CHARS]
-    emit({"text": excerpt, "chars": len(text), "lines": len(lines),
+    emit({"text": excerpt, "chars": len(text), "lines": text.count("\n") + 1,
           "truncated": len(excerpt) < len(text)})
+
 
 
 def _preview_process(pid):
@@ -3612,6 +3626,7 @@ COMMANDS = {
     "currency-rates": (cmd_currency_rates, True),
     "files": (cmd_files, True),
     "preview-file": (cmd_preview_file, True),
+    "reveal-file": (lambda argv: cmd_preview_file(argv, reveal=True), True),
     "browse-directory": (lambda argv: cmd_preview_file(argv, browse=True), True),
     "preview-view": (cmd_preview_view, True),
     "clipboard-preview": (cmd_clipboard_preview, True),

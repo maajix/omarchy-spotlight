@@ -111,15 +111,27 @@ test("files ask the helper and keep private contents and odd names safe", () => 
   const hidden = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", size: 10 } })
   assert.equal(block(hidden, "text"), undefined)
   assert.equal(block(hidden, "status").text, "Contents hidden for private files")
+  const locked = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", revealable: true } })
+  assert.equal(block(locked, "status").text, "Hidden file — press Ctrl+R to reveal contents")
+  // A revealed hidden file re-asks through the reveal command; the key differs
+  // so a locked reply can never be served under a revealed key.
+  const revealedCtx = { ...ctx, revealedPath: "/home/me/a #1?.png" }
+  assert.deepEqual(Preview.need(row, revealedCtx), { key: "file-reveal:/home/me/a #1?.png",
+    args: ["reveal-file", "/home/me/a #1?.png"] })
   const failed = Preview.build(row, ctx, { state: "error" })
   assert.equal(block(failed, "status").text, "Preview unavailable")
   const dir = Preview.build(row, ctx, { state: "ready", reply: { kind: "dir", entries: [], count: 1000, more: true } })
   assert.equal(block(dir, "fields").items.find(i => i.label === "Size").value, "1000+ items")
 })
 
-test("clipboard previews only through the helper, keyed by index and title", () => {
-  const row = { key: "clip:3", kind: "clipcopy", title: "abc", payload: { index: 3, title: "abc" } }
-  assert.deepEqual(Preview.need(row, ctx).args, ["clipboard-preview", "3", "abc"])
+test("clipboard preview sends only the token over argv and writes the key to stdin", () => {
+  const token = "a".repeat(64)
+  const key = "b".repeat(64)
+  const row = { key: "clip:3", kind: "clipcopy", title: "sample", payload: { token, key } }
+  assert.deepEqual(Preview.need(row, ctx), { key: "clip:" + token,
+    args: ["clipboard-preview", token], stdin: key })
+  assert.equal(Preview.need({ ...row, payload: { token } }, ctx), null)
+  assert.equal(Preview.need({ ...row, payload: { token: "3", key } }, ctx), null)
   const shown = Preview.build(row, ctx, { state: "ready", reply: { text: "abc\ndef", chars: 7, lines: 2 } })
   assert.equal(block(shown, "text").text, "abc\ndef")
   assert.equal(block(shown, "meta").text, "7 characters · 2 lines")
