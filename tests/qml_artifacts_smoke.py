@@ -10,6 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 fixtures = json.loads((ROOT / "tests/artifact-fixtures.json").read_text())
+fixtures.append({"type": "map", "title": "Test location", "latitude": 52.52,
+                 "longitude": 13.405, "zoom": 12})
 with tempfile.TemporaryDirectory(prefix="spotlight-qml-check-") as directory:
     directory = Path(directory)
     image = directory / "preview.jpg"
@@ -37,6 +39,15 @@ ShellRoot {
     var children = item.children || []
     for (var i = 0; i < children.length; i++) {
       var found = button(children[i], text)
+      if (found) return found
+    }
+    return null
+  }
+  function mapImage(item) {
+    if (item.objectName === "map-preview-image") return item
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) {
+      var found = mapImage(children[i])
       if (found) return found
     }
     return null
@@ -122,6 +133,16 @@ ShellRoot {
           var height = cards.itemAt(i).implicitHeight
           if (!isFinite(height) || height <= 0) throw new Error("Card failed to lay out: " + i)
           var host = cards.itemAt(i)
+          if (stage === 0 && host.artifact.type === "map") {
+            var image = root.mapImage(host)
+            if (!image || String(image.source) !== "") throw new Error("Map loaded before consent")
+            root.button(host, "Load map preview").clicked()
+            if (String(image.source).indexOf("https://mapmap.ai/api/static-map?") !== 0)
+              throw new Error("Map preview did not load after consent")
+            host.artifact = {"type": "map", "title": "Other location", "latitude": 48.14,
+                             "longitude": 11.58, "zoom": 11}
+            if (String(image.source) !== "") throw new Error("Map consent carried to another location")
+          }
           if (stage === 1 && host.artifact.type === "gallery") {
             root.checkGalleryPreviews(host)
             if (host.lastAction) throw new Error("Gallery applied without a click")

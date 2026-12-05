@@ -16,6 +16,8 @@ ColumnLayout {
   readonly property string coordinates: longitude.toFixed(5) + "," + latitude.toFixed(5)
   readonly property string previewUrl: "https://mapmap.ai/api/static-map?center="
     + coordinates + "&zoom=" + zoom + "&size=720x300&style=dark&markers=" + coordinates
+  property string approvedPreviewUrl: ""
+  onArtifactChanged: approvedPreviewUrl = ""
   readonly property string openUrl: "https://www.openstreetmap.org/?mlat=" + latitude
     + "&mlon=" + longitude + "#map=" + zoom + "/" + latitude + "/" + longitude
 
@@ -31,9 +33,10 @@ ColumnLayout {
 
     Image {
       id: mapImage
+      objectName: "map-preview-image"
       anchors.fill: parent
       anchors.margins: 8
-      source: map.previewUrl
+      source: map.approvedPreviewUrl === map.previewUrl ? map.approvedPreviewUrl : ""
       sourceSize: Qt.size(720, 300)
       fillMode: Image.PreserveAspectFit
       asynchronous: true
@@ -42,7 +45,7 @@ ColumnLayout {
 
     Text {
       anchors.centerIn: parent
-      visible: mapImage.status !== Image.Ready
+      visible: mapImage.source !== "" && mapImage.status !== Image.Ready
       text: mapImage.status === Image.Error ? "Map preview unavailable" : "Loading map…"
       color: "#bbccdf"
       font.family: "sans-serif"
@@ -51,8 +54,31 @@ ColumnLayout {
 
     MouseArea {
       anchors.fill: parent
+      enabled: mapImage.source !== ""
       cursorShape: Qt.PointingHandCursor
       onClicked: map.openRequested(map.openUrl)
+    }
+
+    Column {
+      anchors.centerIn: parent
+      spacing: Style.space(8)
+      visible: mapImage.source === ""
+
+      Text {
+        text: "Loading a preview sends these coordinates to mapmap.ai"
+        textFormat: Text.PlainText
+        color: "#bbccdf"
+        font.family: "sans-serif"
+        font.pixelSize: Style.font.body
+      }
+      TextButton {
+        anchors.horizontalCenter: parent.horizontalCenter
+        chrome: map.chrome
+        text: "Load map preview"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Load map preview from mapmap.ai"
+        onClicked: map.approvedPreviewUrl = map.previewUrl
+      }
     }
 
     Rectangle {
