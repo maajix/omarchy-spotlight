@@ -14,7 +14,7 @@ def public_addresses(raw):
     return addresses
 
 
-def fetch(url, run):
+def fetch(url, run, geometry="2560x1440", output_bytes=IMAGE_BYTES):
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
             or parsed.port not in (None, 443) or any(char.isspace() or ord(char) < 32 for char in url)):
@@ -37,7 +37,7 @@ def fetch(url, run):
         ], 256, 9, want_status=True)
         if truncated or status != 0 or raw != b"200" or os.path.getsize(original) > IMAGE_BYTES:
             raise ValueError("Image download failed or exceeded its limit")
-        return normalize(original, normalized, run)
+        return normalize(original, normalized, run, geometry, output_bytes)
 
 
 def normalize(original, normalized, run, geometry="2560x1440", output_bytes=IMAGE_BYTES):

@@ -4199,6 +4199,20 @@ def cmd_gallery(args):
     emit({"status": "Wallpaper applied" if args[0] == "apply" else "Saved to Pictures/Spotlight", "path": path})
 
 
+def cmd_map_preview(args):
+    if len(args) != 3:
+        raise Denied("Expected latitude, longitude and zoom")
+    latitude, longitude = map(float, args[:2])
+    zoom = int(args[2])
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180 and 0 <= zoom <= 22):
+        raise Denied("Invalid map coordinates or zoom")
+    center = f"{longitude:.5f},{latitude:.5f}"
+    url = f"https://mapmap.ai/api/static-map?center={center}&zoom={zoom}&size=720x300&style=dark&markers={center}"
+    data = fetch_gallery_image(url, run_bounded, geometry="720x300", output_bytes=PREVIEW_THUMBNAIL_BYTES)
+    emit({"thumbnail": base64.b64encode(data).decode("ascii")})
+
+
+COMMANDS["map-preview"] = (cmd_map_preview, True)
 COMMANDS["gallery"] = (cmd_gallery, True)
 COMMANDS["ai"] = (cmd_ai, True)
 

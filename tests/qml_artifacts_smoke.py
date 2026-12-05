@@ -2,6 +2,7 @@
 
 Run: python3 tests/qml_artifacts_smoke.py
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,9 @@ with tempfile.TemporaryDirectory(prefix="spotlight-qml-check-") as directory:
     directory = Path(directory)
     image = directory / "preview.jpg"
     subprocess.run(["magick", "-size", "320x180", "gradient:#234b68-#9be4ef", str(image)], check=True, timeout=5)
+    (directory / "bin").mkdir()
+    payload = json.dumps({"ok": True, "thumbnail": base64.b64encode(image.read_bytes()).decode()})
+    (directory / "bin/spotlight-helper").write_text("print(" + repr(payload) + ")")
     portrait = directory / "portrait.jpg"
     subprocess.run(["magick", "-size", "180x320", "gradient:#234b68-#9be4ef", str(portrait)], check=True, timeout=5)
     for fixture in fixtures:
@@ -137,8 +141,13 @@ ShellRoot {
             var image = root.mapImage(host)
             if (!image || String(image.source) !== "") throw new Error("Map loaded before consent")
             root.button(host, "Load map preview").clicked()
-            if (String(image.source).indexOf("https://mapmap.ai/api/static-map?") !== 0)
-              throw new Error("Map preview did not load after consent")
+            if (String(image.source).startsWith("http"))
+              throw new Error("Remote image passed to Qt")
+          }
+          if (stage === 1 && host.artifact.type === "map") {
+            var image = root.mapImage(host)
+            if (!String(image.source).startsWith("data:image/jpeg;base64,"))
+              throw new Error("Validated map thumbnail missing")
             host.artifact = {"type": "map", "title": "Other location", "latitude": 48.14,
                              "longitude": 11.58, "zoom": 11}
             if (String(image.source) !== "") throw new Error("Map consent carried to another location")
