@@ -111,15 +111,19 @@ test("files ask the helper and keep private contents and odd names safe", () => 
   const hidden = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", size: 10 } })
   assert.equal(block(hidden, "text"), undefined)
   assert.equal(block(hidden, "status").text, "Contents hidden for private files")
-  const locked = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", revealable: true } })
+  const identity = "a".repeat(64)
+  const locked = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", revealIdentity: identity } })
   assert.equal(block(locked, "status").text, "Hidden file — press Ctrl+R to reveal contents")
-  // A revealed hidden file re-asks through the reveal command; the key differs
-  // so a locked reply can never be served under a revealed key.
-  const revealedCtx = { ...ctx, revealedPath: "/home/me/a #1?.png" }
-  assert.deepEqual(Preview.need(row, revealedCtx), { key: "file-reveal:/home/me/a #1?.png",
-    args: ["reveal-file", "/home/me/a #1?.png"] })
+  const revealedCtx = { ...ctx, fileReveal: { path: row.payload.path, identity } }
+  assert.deepEqual(Preview.need(row, revealedCtx), { key: "file-reveal:" + identity + ":/home/me/a #1?.png",
+    args: ["reveal-file", "/home/me/a #1?.png", identity] })
+  const other = { ...row, payload: { path: "/home/me/.other" } }
+  assert.deepEqual(Preview.need(other, revealedCtx).args, ["preview-file", "/home/me/.other"])
   const failed = Preview.build(row, ctx, { state: "error" })
   assert.equal(block(failed, "status").text, "Preview unavailable")
+  const failedReveal = Preview.build(row, revealedCtx, { state: "error" })
+  assert.equal(block(failedReveal, "status").text, "Reveal unavailable — reselect the file to review it again")
+  assert.equal(block(failedReveal, "text"), undefined)
   const dir = Preview.build(row, ctx, { state: "ready", reply: { kind: "dir", entries: [], count: 1000, more: true } })
   assert.equal(block(dir, "fields").items.find(i => i.label === "Size").value, "1000+ items")
 })

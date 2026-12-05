@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict")
 const test = require("node:test")
 const fs = require("node:fs")
+const Preview = require("../lib/Preview.js")
 const Query = require("../lib/Query.js")
 const source = fs.readFileSync(require("node:path").join(__dirname, "../Spotlight.qml"), "utf8")
 function navigation() {
@@ -199,7 +200,7 @@ test("Ctrl+R applies only to a locked preview of the current selection", () => {
   const {root, key} = keyboard()
   Object.assign(root, {
     previewFilePath: "/parent/.sample",
-    revealedPath: "",
+    fileReveal: null,
     updatePreview() { this.updated = true },
     cancelPreviewRequest() { this.cancelled = true },
     schedulePreview() { this.scheduled = true }
@@ -207,18 +208,25 @@ test("Ctrl+R applies only to a locked preview of the current selection", () => {
   for (const name of ["revealSelectedFile", "clearFileReveal"]) {
     const match = source.match(new RegExp("  function " + name + "\\(\\) \\{([\\s\\S]*?)\\n  \\}"))
     assert.ok(match, name)
-    root[name] = new Function("root", "return function() {" + match[1] + "}")(root)
+    root[name] = new Function("root", "Preview", "return function() {" + match[1] + "}")(root, Preview)
   }
-  const locked = {state: "ready", reply: {kind: "hidden", revealable: true}}
+  const identity = "a".repeat(64)
+  const locked = {state: "ready", reply: {kind: "hidden", revealIdentity: identity}}
   root.previewData = {...locked, key: "file:/parent/.previous"}
   assert.equal(key("R", 1).accepted, false)
-  root.previewData = {...locked, key: "file:" + root.previewFilePath}
+  const previewKey = "file:" + root.previewFilePath
+  for (const revealIdentity of [undefined, "invalid", "a".repeat(65)]) {
+    root.previewData = {...locked, key: previewKey, reply: {...locked.reply, revealIdentity}}
+    assert.equal(key("R", 1).accepted, false)
+    assert.equal(root.fileReveal, null)
+  }
+  root.previewData = {...locked, key: previewKey}
   assert.equal(key("R", 1).accepted, true)
-  assert.equal(root.revealedPath, root.previewFilePath)
+  assert.deepEqual(root.fileReveal, {path: root.previewFilePath, identity})
   assert.equal(root.updated, true)
 
   root.clearFileReveal()
-  assert.equal(root.revealedPath, "")
+  assert.equal(root.fileReveal, null)
   assert.equal(root.previewData, null)
   assert.equal(root.cancelled, true)
   assert.equal(root.scheduled, true)
