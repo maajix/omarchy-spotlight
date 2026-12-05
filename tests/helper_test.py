@@ -3118,6 +3118,70 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(reply["kind"], "hidden", name)
             self.assertNotIn("SECRET", json.dumps(reply))
 
+    def test_credential_files_and_directories_only_show_metadata(self):
+        project = self.home / "project"
+        kube = project / ".kube"
+        docker = project / ".docker"
+        kube.mkdir(parents=True)
+        docker.mkdir()
+        kube_config = kube / "config"
+        docker_config = docker / "config.json"
+        npm_config = project / ".npmrc"
+        for path in (kube_config, docker_config, npm_config):
+            path.write_text("example credential settings")
+        # Cover both a public name for a protected target and a protected
+        # name for a file stored elsewhere.
+        kube_alias = project / "cluster"
+        kube_alias.symlink_to(kube)
+        npm_alias = project / "npm-settings.txt"
+        npm_alias.symlink_to(npm_config)
+        shared = project / "shared.txt"
+        shared.write_text("shared settings")
+        (docker / "settings.txt").symlink_to(shared)
+
+        with mock.patch.object(HELPER, "_preview_regular_file") as read, \
+                mock.patch.object(HELPER, "_preview_directory") as list_dir:
+            for path in (kube_config, docker_config, npm_config, kube_alias / "config",
+                         npm_alias, docker / "settings.txt"):
+                with self.subTest(path=path):
+                    for args in (("preview-file", str(path)), ("reveal-file", str(path), "a" * 64)):
+                        reply = self.call(*args)
+                        self.assertEqual(reply["kind"], "hidden")
+                        self.assertTrue({"text", "thumbnail", "revealIdentity"}.isdisjoint(reply))
+            for path in (kube, docker, kube_alias):
+                with self.subTest(path=path):
+                    for command in ("preview-file", "browse-directory"):
+                        reply = self.call(command, str(path))
+                        self.assertEqual(reply["kind"], "hidden")
+                        self.assertNotIn("entries", reply)
+            read.assert_not_called()
+            list_dir.assert_not_called()
+
+    def test_file_preview_opens_the_selected_path_once(self):
+        target = self.home / "notes.txt"
+        target.write_text("notes")
+        alias = self.home / "alias.txt"
+        alias.symlink_to(target)
+        with mock.patch.object(HELPER.os, "open", wraps=os.open) as opened:
+            self.assertEqual(self.call("preview-file", str(alias))["text"], "notes")
+        pin, readable = (call.args for call in opened.call_args_list)
+        self.assertEqual(pin[0], str(alias))
+        self.assertTrue(pin[1] & os.O_PATH)
+        self.assertRegex(readable[0], r"\A/proc/self/fd/[0-9]+\Z")
+        self.assertFalse(readable[1] & os.O_PATH)
+
+    def test_preview_discards_output_if_the_opened_path_changes_during_the_read(self):
+        file = self.home / "notes.txt"
+        file.write_text("notes")
+        folder = self.home / "documents"
+        folder.mkdir()
+        for command, path in (("preview-file", file), ("browse-directory", folder)):
+            with self.subTest(path=path):
+                changed_path = self.home / ".docker" / path.name
+                with mock.patch.object(HELPER, "_preview_opened_path",
+                                       side_effect=[str(path), str(path), str(changed_path)]):
+                    self.assertEqual(self.call(command, str(path)), {"ok": False, "error": "file changed"})
+
     def test_image_preview_passes_only_the_opened_bytes_to_the_decoder(self):
         image = self.home / "sample.png"
         payload = b"\x89PNG\r\n\x1a\nexample"
@@ -3236,33 +3300,56 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(copy.call_args.kwargs["input"], b"a" * (HELPER.CLIP_TEXT_BYTES - 1))
 
     def test_hidden_files_need_an_explicit_reveal(self):
-        docker = self.home / ".docker"
-        docker.mkdir()
-        (docker / "config.json").write_text('{"auths": {"registry.example": "dGVzdA=="}}')
-        locked = self.call("preview-file", str(docker / "config.json"))
-        self.assertEqual(locked["kind"], "hidden")
-        self.assertEqual(locked.get("revealable"), True)
-        self.assertNotIn("text", locked)
-        alias = self.home / "config-alias.json"
-        alias.symlink_to(docker / "config.json")
-        self.assertEqual(self.call("preview-file", str(alias))["kind"], "hidden")
-        revealed = self.call("reveal-file", str(docker / "config.json"))
-        self.assertEqual(revealed["kind"], "text")
-        self.assertIn("registry.example", revealed["text"])
-        (self.home / ".gitconfig").write_text("[user]")
-        self.assertEqual(self.call("preview-file", str(self.home / ".gitconfig"))["kind"], "hidden")
-        self.assertEqual(self.call("reveal-file", str(self.home / ".gitconfig"))["kind"], "text")
+        notes = self.home / ".draft.txt"
+        notes.write_text("Draft notes")
+        alias = self.home / "draft-alias.txt"
+        alias.symlink_to(notes)
+        for path in (notes, alias):
+            with self.subTest(path=path):
+                locked = self.call("preview-file", str(path))
+                self.assertEqual(locked["kind"], "hidden")
+                self.assertRegex(locked["revealIdentity"], r"\A[0-9a-f]{64}\Z")
+                self.assertNotIn("text", locked)
+                self.assertFalse(self.call("reveal-file", str(path))["ok"])
+                self.assertFalse(self.call("reveal-file", str(path), "invalid")["ok"])
+                revealed = self.call("reveal-file", str(path), locked["revealIdentity"])
+                self.assertEqual(revealed["kind"], "text")
+                self.assertEqual(revealed["text"], "Draft notes")
         # A denylisted secret stays hidden even with the explicit reveal.
         ssh = self.home / ".ssh"
         ssh.mkdir(mode=0o700)
         (ssh / "id_ed25519").write_text("secret")
-        secret = self.call("reveal-file", str(ssh / "id_ed25519"))
+        secret = self.call("reveal-file", str(ssh / "id_ed25519"), locked["revealIdentity"])
         self.assertEqual(secret["kind"], "hidden")
-        self.assertNotEqual(secret.get("revealable"), True)
+        self.assertNotIn("revealIdentity", secret)
         self.assertNotIn("text", secret)
         # Non-hidden files never needed the reveal in the first place.
         (self.home / "notes.txt").write_text("plain")
         self.assertEqual(self.call("preview-file", str(self.home / "notes.txt"))["kind"], "text")
+
+    def test_hidden_reveal_rejects_an_identity_from_a_different_path_or_version(self):
+        path = self.home / ".notes"
+        path.write_text("draft")
+        identity = self.call("preview-file", str(path))["revealIdentity"]
+        other = self.home / ".other"
+        other.write_text("notes")
+        with mock.patch.object(HELPER, "_preview_regular_file") as read:
+            self.assertEqual(self.call("reveal-file", str(other), identity)["error"], "file changed")
+            with mock.patch.object(HELPER.os, "fstat", return_value=other.stat()):
+                self.assertEqual(self.call("reveal-file", str(path), identity)["error"], "file changed")
+            path.write_text("updated draft")
+            self.assertEqual(self.call("reveal-file", str(path), identity)["error"], "file changed")
+            read.assert_not_called()
+        current = self.call("preview-file", str(path))["revealIdentity"]
+        self.assertEqual(self.call("reveal-file", str(path), current)["text"], "updated draft")
+
+    def test_hidden_reveal_discards_a_preview_when_final_identity_differs(self):
+        path = self.home / ".notes"
+        path.write_text("draft")
+        identity = self.call("preview-file", str(path))["revealIdentity"]
+        with mock.patch.object(HELPER, "_preview_file_identity", side_effect=[identity, identity, "0" * 64]):
+            self.assertEqual(self.call("reveal-file", str(path), identity),
+                             {"ok": False, "error": "file changed"})
 
     def test_ssh_preview_reads_the_first_matching_values(self):
         (self.home / ".ssh").mkdir(mode=0o700)

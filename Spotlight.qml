@@ -460,7 +460,7 @@ Item {
     root.clipboardRows = []
     root.clipboardFor = ""
     root.tldrPage = null
-    root.revealedPath = ""
+    root.fileReveal = null
     // The panel appears under wherever the pointer already is. Hold the cursor
     // for the same beat a keystroke would, so opening over a row does not hand
     // it the selection before the first character is typed.
@@ -532,7 +532,7 @@ Item {
     root.clipboardRows = []
     root.clipboardFor = ""
     root.tldrPage = null
-    root.revealedPath = ""
+    root.fileReveal = null
   }
 
   function refreshSettings() {
@@ -2304,7 +2304,7 @@ Item {
   property var previewData: null
   property bool previewQueued: false
   property var previewProcess: null
-  property string revealedPath: ""
+  property var fileReveal: null
   readonly property string previewFilePath: {
     var row = root.opened && root.previewShown && root.cursorActive && !root.folderPath
       ? root.selectedRow() : null
@@ -2315,16 +2315,17 @@ Item {
   function revealSelectedFile() {
     var path = root.previewFilePath
     var data = root.previewData
-    if (!path || !data || data.key !== "file:" + path || data.state !== "ready"
-        || !data.reply || data.reply.kind !== "hidden" || data.reply.revealable !== true) return false
-    root.revealedPath = path
+    if (!path || !data || data.key !== "file:" + path || data.state !== "ready") return false
+    var identity = Preview.fileRevealIdentity(data.reply)
+    if (!identity) return false
+    root.fileReveal = { path: path, identity: identity }
     root.updatePreview()
     return true
   }
 
   function clearFileReveal() {
-    if (!root.revealedPath) return
-    root.revealedPath = ""
+    if (!root.fileReveal) return
+    root.fileReveal = null
     root.cancelPreviewRequest()
     root.previewData = null
     root.preview = null
@@ -2345,7 +2346,7 @@ Item {
   function previewContext() {
     return { defaultCurrency: root.settings.defaultCurrency,
              currencyRates: root.settings.currencyRates !== false,
-             formatNumber: Units.formatNumber, revealedPath: root.revealedPath }
+             formatNumber: Units.formatNumber, fileReveal: root.fileReveal }
   }
 
   // Window rows carry the Wayland handle; where it sits comes from Hyprland

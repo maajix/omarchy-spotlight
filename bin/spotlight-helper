@@ -185,9 +185,9 @@ PREVIEW_PROC_STAT_BYTES = 64 * 1024
 PREVIEW_LOG_LINES = 8
 PREVIEW_LOG_BYTES = 16 * 1024
 # Contents of these stay off screen; the pane shows only name, size and date.
-PREVIEW_SECRET_DIRS = (".ssh", ".gnupg", ".password-store", ".local/share/keyrings")
+PREVIEW_SECRET_DIRS = frozenset({".ssh", ".gnupg", ".password-store", ".kube", ".docker"})
 PREVIEW_SECRET_NAMES = ("id_*", "*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx", ".env", ".env.*",
-                        ".netrc", ".pgpass", "*credentials*", "*secret*", "*.gpg", "*.age")
+                        ".netrc", ".pgpass", ".npmrc", "*credentials*", "*secret*", "*.gpg", "*.age")
 
 REMINDER_BYTES = 256 * 1024
 REMINDER_DEADLINE = 3.0
@@ -2306,25 +2306,15 @@ def _preview_time(seconds):
 
 
 def _preview_secret_path(path):
-    home = os.environ.get("HOME", "")
-    for base in {home, os.path.realpath(home)} if home else ():
-        for folder in PREVIEW_SECRET_DIRS:
-            root = os.path.join(base, folder)
-            if path == root or path.startswith(root + "/"):
-                return True
+    if PREVIEW_SECRET_DIRS.intersection(path.split("/")) or "/.local/share/keyrings/" in path + "/":
+        return True
     name = os.path.basename(path).lower()
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in PREVIEW_SECRET_NAMES) \
         and not name.endswith(".pub")
 
 
 def _preview_is_hidden(path):
-    """True when any component of the path is a dotfile or dot-directory.
-
-    Tools keep credentials in dot-directories no name denylist can
-    enumerate - Docker's config.json among them - so a hidden file shows
-    metadata only until the user asks for its contents with an explicit
-    reveal.
-    """
+    """Require explicit reveal for other dotfiles and files under dot-directories."""
     return any(part.startswith(".") and part not in (".", "..")
                for part in path.split("/"))
 
@@ -2335,6 +2325,13 @@ def _preview_opened_path(pointer):
     if not path.startswith("/") or path.endswith(" (deleted)"):
         raise Denied("file is gone")
     return path
+
+
+def _preview_file_identity(path, opened_path, info):
+    # Bind approval to both paths and this version of the inode. Reads can change atime.
+    fields = (path, opened_path, info.st_dev, info.st_ino, info.st_mode, info.st_size,
+              info.st_mtime_ns, info.st_ctime_ns)
+    return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
 
 
 def _preview_thumbnail(source):
@@ -2359,13 +2356,15 @@ def _preview_thumbnail(source):
 def cmd_preview_file(argv, browse=False, reveal=False):
     """Metadata plus a bounded look inside one file or folder.
 
-    `reveal` is the explicit user action for hidden paths: without it a file
-    under any dot-directory shows metadata only, never contents. Secret
-    denylist paths stay hidden either way.
+    A hidden path shows metadata and a file identity. An explicit reveal
+    must supply that identity. Secret denylist paths stay hidden either way.
     """
-    if len(argv) != 1:
-        raise Denied("preview-file takes one path")
+    if len(argv) != (2 if reveal else 1):
+        raise Denied("reveal-file takes a path and file identity" if reveal else "preview-file takes one path")
     path = argv[0]
+    identity = argv[1] if reveal else None
+    if reveal and not re.fullmatch(r"[0-9a-f]{64}", identity):
+        raise Denied("bad file identity")
     if not path.startswith("/") or len(path) > FILES_PATH_CHARS or "\x00" in path:
         raise Denied("bad preview path")
     try:
@@ -2384,12 +2383,17 @@ def cmd_preview_file(argv, browse=False, reveal=False):
         if _preview_secret_path(os.path.normpath(path)) or _preview_secret_path(opened_path):
             emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
             return
+        if reveal and (not stat.S_ISREG(info.st_mode)
+                       or identity != _preview_file_identity(path, opened_path, info)):
+            raise Denied("file changed")
         if not (folder or stat.S_ISREG(info.st_mode)):
             emit(dict(out, kind="other", description="Special file"))
             return
         if not reveal and not folder and (_preview_is_hidden(path) or _preview_is_hidden(opened_path)):
-            emit(dict(out, kind="hidden", revealable=True, description=mime or "Hidden file"))
+            emit(dict(out, kind="hidden", description=mime or "Hidden file",
+                      revealIdentity=_preview_file_identity(path, opened_path, info)))
             return
+        # Open the pinned object for I/O through its descriptor.
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
         fd = os.open(pointer, flags | (os.O_DIRECTORY if folder else 0))
         try:
@@ -2397,23 +2401,33 @@ def cmd_preview_file(argv, browse=False, reveal=False):
             if (current.st_dev, current.st_ino, stat.S_IFMT(current.st_mode)) != (
                     info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)):
                 raise Denied("file changed")
-            opened_path = _preview_opened_path("/proc/self/fd/%d" % fd)
+            read_pointer = "/proc/self/fd/%d" % fd
+            opened_path = _preview_opened_path(read_pointer)
             mime = (mimetypes.guess_type(opened_path, strict=False)[0]
                     or mimetypes.guess_type(path, strict=False)[0] or "")
+            out.update(modified=_preview_time(current.st_mtime), size=current.st_size)
             if _preview_secret_path(opened_path):
                 emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
                 return
+            if reveal and identity != _preview_file_identity(path, opened_path, current):
+                raise Denied("file changed")
             if not reveal and not folder and _preview_is_hidden(opened_path):
                 # The object the descriptor resolved to is hidden even though
                 # the selected path was not: the reveal gate follows the file
                 # that is actually about to be read.
-                emit(dict(out, kind="hidden", revealable=True, description=mime or "Hidden file"))
+                emit(dict(out, kind="hidden", description=mime or "Hidden file",
+                          revealIdentity=_preview_file_identity(path, opened_path, current)))
                 return
-            out.update(modified=_preview_time(current.st_mtime), size=current.st_size)
             if folder:
-                _preview_directory(fd, path, out, browse)
+                reply = _preview_directory(fd, path, out, browse)
             else:
-                _preview_regular_file(fd, mime, out)
+                reply = _preview_regular_file(fd, mime, out)
+            # A move can change the privacy policy while the preview is built.
+            if _preview_opened_path(read_pointer) != opened_path:
+                raise Denied("file changed")
+            if reveal and identity != _preview_file_identity(path, opened_path, os.fstat(fd)):
+                raise Denied("file changed")
+            emit(reply)
         finally:
             os.close(fd)
     except OSError:
@@ -2442,9 +2456,9 @@ def _preview_directory(fd, path, out, browse):
         if json_chars > FILES_JSON_BUDGET_CHARS:
             break
         bounded.append(entry)
-    emit(dict(out, kind="dir", description="Folder", entries=bounded,
-              count=min(count, PREVIEW_DIR_COUNT),
-              more=count > PREVIEW_DIR_COUNT or (browse and len(bounded) < len(entries))))
+    return dict(out, kind="dir", description="Folder", entries=bounded,
+                count=min(count, PREVIEW_DIR_COUNT),
+                more=count > PREVIEW_DIR_COUNT or (browse and len(bounded) < len(entries)))
 
 
 def _preview_regular_file(fd, mime, out):
@@ -2454,15 +2468,12 @@ def _preview_regular_file(fd, mime, out):
             with os.fdopen(fd, "rb", closefd=False) as source:
                 thumbnail = _preview_thumbnail(source)
         if thumbnail:
-            emit(dict(out, kind="image", description=mime, thumbnail=thumbnail))
-        else:
-            emit(dict(out, kind="binary", description=mime))
-        return
+            return dict(out, kind="image", description=mime, thumbnail=thumbnail)
+        return dict(out, kind="binary", description=mime)
     info_size = out["size"]
     raw = os.read(fd, PREVIEW_TEXT_BYTES)
     if b"\x00" in raw:
-        emit(dict(out, kind="binary", description=mime or "Binary file"))
-        return
+        return dict(out, kind="binary", description=mime or "Binary file")
     text = raw.decode("utf-8", "replace")
     if info_size > len(raw):
         # The read may have cut a line, or a character, in half.
@@ -2470,9 +2481,9 @@ def _preview_regular_file(fd, mime, out):
     lines = text.split("\n")
     shown = [clamp_text(line.replace("\t", "    "), PREVIEW_LINE_CHARS)
              for line in lines[:PREVIEW_TEXT_LINES]]
-    emit(dict(out, kind="text", description=mime or "Text", text="\n".join(shown).rstrip("\n"),
-              lines=len(lines) - (1 if lines and lines[-1] == "" else 0),
-              truncated=info_size > len(raw) or len(lines) > PREVIEW_TEXT_LINES))
+    return dict(out, kind="text", description=mime or "Text", text="\n".join(shown).rstrip("\n"),
+                lines=len(lines) - (1 if lines and lines[-1] == "" else 0),
+                truncated=info_size > len(raw) or len(lines) > PREVIEW_TEXT_LINES)
 
 
 def cmd_clipboard_preview(argv):
