@@ -52,7 +52,7 @@ test("Tab completes folder names but does not complete regular files", () => {
   assert.equal(Query.completionText({kind: "file", accessory: "File", title: "file.txt"}), "")
 })
 
-// Exercise the production key handler; unaccepted events belong to TextInput.
+// An unaccepted event falls through to the TextInput.
 function keyboard() {
   const root = navigation()
   Object.assign(root, {
@@ -75,7 +75,6 @@ function keyboard() {
     "return function(delta) {" + select[1] + "}")(root, {reset() {}}, {positionViewAtIndex() {}}, {})
   const copied = [], pasted = []
   root.copyText = text => copied.push(text)
-  // Stands in for BoundedPaste.handleKey: only the platform paste chord matches.
   const searchPaste = {handleKey(event) {
     if (!event.paste) return false
     event.accepted = true

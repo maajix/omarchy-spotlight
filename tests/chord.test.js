@@ -94,7 +94,6 @@ test("the tour warns before replacing a binding even without a description", () 
     [{ "ALT + SPACE": "" }, "ALT + SPACE", false],
   ]) {
     const context = vm.createContext({ selected: "ALT + SPACE", currentBinding, boundChords, step: 1 })
-    // Evaluate the real QML properties in declaration order, through primaryText.
     const properties = qml.slice(qml.indexOf("  readonly property bool sameAsCurrent:"),
       qml.indexOf("  readonly property bool primaryEnabled:"))
     for (const match of properties.matchAll(/readonly property (?:bool|string) (\w+): ([\s\S]*?)(?=\n  readonly property|$)/g))
