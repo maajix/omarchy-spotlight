@@ -1337,22 +1337,25 @@ Item {
     var out = []
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i].entry
-      var key = "app:" + String(entry.id || "")
+      var appId = String(entry.id || "")
+      var key = "app:" + appId
       if (learnedOnly && !Frecency.hasItem(root.usage, key)) continue
+      var name = root.appName(entry)
+      var icon = root.appIcon(entry.icon)
       out.push(root.row({
         key: key,
         kind: "app",
-        title: root.appName(entry),
+        title: name,
         subtitle: root.appSubtext(entry),
         accessory: "App",
-        image: root.appIcon(entry.icon),
+        image: icon,
         primaryLabel: "Open",
         keywords: Apps.entrySearchText(entry),
         resultType: "app",
         stableId: key,
         payload: {
-          appId: String(entry.id || ""), name: root.appName(entry),
-          icon: root.appIcon(entry.icon),
+          appId: appId, name: name,
+          icon: icon,
           comment: String(entry.comment || entry.genericName || "").slice(0, 512),
           exec: String(entry.execString || "").slice(0, 512),
           categories: (entry.categories || []).slice(0, 8).map(String)
@@ -1389,17 +1392,18 @@ Item {
     var ranked = Fuzzy.rank(candidates, q, root.maxGlobalResults)
     var out = []
     for (var j = 0; j < ranked.length; j++) {
+      var candidate = ranked[j]
       out.push(root.row({
-        key: "win:" + ranked[j].subtitle + ":" + ranked[j].title,
+        key: "win:" + candidate.subtitle + ":" + candidate.title,
         kind: "window",
-        title: ranked[j].title, subtitle: ranked[j].subtitle,
+        title: candidate.title, subtitle: candidate.subtitle,
         accessory: "Window", icon: "󰖯",
         primaryLabel: "Focus window",
         secondaryLabel: "Close window",
-        keywords: ranked[j].keywords,
+        keywords: candidate.keywords,
         resultType: "window",
-        stableId: ranked[j].stableId,
-        payload: { toplevel: ranked[j].toplevel }
+        stableId: candidate.stableId,
+        payload: { toplevel: candidate.toplevel }
       }))
     }
     return out
