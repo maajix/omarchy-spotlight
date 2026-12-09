@@ -776,7 +776,7 @@ def normalize_settings(parsed):
     if type(opacity) in (int, float) and -math.inf < opacity < math.inf:
         out["cardOpacity"] = max(0.0, min(1.0, opacity))
     engine = parsed.get("searchEngine")
-    if isinstance(engine, str) and re.match(r"^[A-Za-z]{1,8}$", engine):
+    if isinstance(engine, str) and re.fullmatch(r"[A-Za-z]{1,8}", engine):
         out["searchEngine"] = engine.lower()
     currency = parsed.get("defaultCurrency")
     if isinstance(currency, str) and re.fullmatch(r"[A-Za-z]{3}", currency.strip()):

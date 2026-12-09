@@ -771,10 +771,9 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(settings["learningEnabled"])
         self.assertEqual(settings["searchEngine"], "g")
 
-    @unittest.expectedFailure
     def test_search_engine_rejects_a_trailing_newline(self):
-        # Known bug: re.match with "$" lets one trailing newline through, and
-        # cmd_suggest then denies the stored engine instead of using the default.
+        # re.match with "$" lets one trailing newline through, and cmd_suggest
+        # then denies the stored engine instead of using the default.
         self.assertEqual(HELPER.normalize_settings({"searchEngine": "ddg\n"})["searchEngine"], "g")
 
     def test_file_reader_rejects_symlinks_and_oversized_files(self):
