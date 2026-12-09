@@ -1559,6 +1559,22 @@ class SettingsWriteTests(unittest.TestCase):
             (cfg / "spotlight.json").unlink()
             self.assertFalse(run(HELPER.cmd_read_settings)["settings"]["setupCompleted"])
 
+    def test_file_writers_finish_payloads_that_os_write_accepts_in_pieces(self):
+        real_write = os.write
+        payload = b"0123456789abcdef"
+        with fake_home() as home, \
+                mock.patch.object(HELPER.os, "write", side_effect=lambda fd, data: real_write(fd, bytes(data[:3]))):
+            dirfd = HELPER.home_fd()
+            try:
+                HELPER.write_atomic(dirfd, "atomic", payload)
+                self.assertTrue(HELPER.write_new(dirfd, "new", payload))
+            finally:
+                os.close(dirfd)
+            reply = run(HELPER.cmd_write_ics, ["20261209T100000Z"], payload)
+            self.assertEqual((home / "atomic").read_bytes(), payload)
+            self.assertEqual((home / "new").read_bytes(), payload)
+            self.assertEqual(Path(reply["path"]).read_bytes(), payload)
+
 
 class BindingTests(unittest.TestCase):
     def setUp(self):
@@ -3568,6 +3584,17 @@ class CurrencyRatesTests(unittest.TestCase):
         self.assertEqual(fetch.call_args[0][0], "https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,GBP,CHF")
         self.assertEqual(list(records), ["USD"])
 
+    def test_batch_deadline_interrupts_a_stalled_fetch_and_restores_alarm(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        start = time.monotonic()
+        with mock.patch.object(HELPER, "CURRENCY_DEADLINE", 0.03), \
+                mock.patch.object(HELPER, "fetch_json", side_effect=lambda *_: time.sleep(2)):
+            with self.assertRaisesRegex(TimeoutError, "currency lookup deadline exceeded"):
+                HELPER.currency_fetch_many("EUR", ["USD"])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+
 
 class SpotifyJamTests(unittest.TestCase):
     def test_redirects_validate_scheme_and_host_before_requesting_next_hop(self):
@@ -3618,6 +3645,17 @@ class SpotifyJamTests(unittest.TestCase):
         follow.assert_called_once()
         self.assertTrue(reply["ok"])
         self.assertEqual(reply["uri"], "spotify:socialsession:AbCdEfGh12345678")
+
+    def test_short_link_deadline_interrupts_a_stalled_redirect_and_restores_alarm(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        start = time.monotonic()
+        with mock.patch.object(HELPER, "JAM_DEADLINE", 0.03), \
+                mock.patch.object(HELPER, "jam_follow", side_effect=lambda *_: time.sleep(2)):
+            with self.assertRaisesRegex(TimeoutError, "jam lookup deadline exceeded"):
+                HELPER.cmd_spotify_jam(["https://spotify.link/AbCdEf12345"])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
 
     def test_rejects_foreign_hosts_and_schemes(self):
         self.assertFalse(self.run_jam("https://evil.com/socialsession/AbCdEfGh12345678")["ok"])
