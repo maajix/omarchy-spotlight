@@ -39,18 +39,25 @@ class GalleryTests(unittest.TestCase):
         for addresses in (b"127.0.0.1 STREAM x", b"10.0.0.1 STREAM x", b"::1 STREAM x",
                           b"169.254.169.254 STREAM x", b"93.184.216.34 STREAM x\n192.168.1.1 STREAM x", b""):
             with self.assertRaises(ValueError): public_addresses(addresses)
-        calls = []
+        calls, inputs = [], []
         def run(argv, *args, **kwargs):
             calls.append(argv)
+            inputs.append(kwargs.get("stdin_bytes"))
             if argv[0] == "getent": return b"93.184.216.34 STREAM example.org", False, 0
             Path(argv[argv.index("--output") + 1]).write_bytes(b"image")
             return b"200", False, 0
         with mock.patch("gallery_images.normalize", return_value=b"decoded"):
             self.assertEqual(fetch("https://example.org/photo.jpg", run), b"decoded")
         curl = calls[-1]
+        # The URL can carry a location; only curl's stdin config may hold it.
+        self.assertFalse(any("photo.jpg" in arg for call in calls for arg in call))
+        self.assertEqual(curl[-2:], ["--config", "-"])
+        self.assertEqual(inputs[-1], b'url = "https://example.org/photo.jpg"\n')
         self.assertEqual(curl[curl.index("--resolve") + 1], "example.org:443:93.184.216.34")
         self.assertIn("--max-filesize", curl)
         self.assertNotIn("--location", curl)
+        # Without it, "[1-99999]" in one approved URL becomes 99999 requests.
+        self.assertIn("--globoff", curl)
         self.assertEqual(curl[:2], ["curl", "-q"])
         for url in ("http://example.org/image", "file:///etc/passwd", "https://user:pass@example.org/x", "https://example.org:8080/x"):
             with self.assertRaises(ValueError): fetch(url, run)
@@ -143,7 +150,7 @@ class GalleryTests(unittest.TestCase):
                     return b"", False, 0
                 with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                      mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
-                    run(HELPER.cmd_ai, [provider, "", "", "true"], question)
+                    run(HELPER.cmd_ai, [provider, "", "", "true"], json.dumps({"query": question.decode()}).encode())
                 self.assertIn("six distinct images by default", prompts[0])
                 self.assertIn("respect the user's explicit image count up to eight", prompts[0])
                 self.assertIn(question.decode(), prompts[0])

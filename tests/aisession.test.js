@@ -56,7 +56,7 @@ root.opened = true;
 context.input.text = 'ai: explain DNS resolution';
 root.startAi();
 const first = root.aiProcess, generation = root.aiGeneration;
-assert.equal(first.input, 'explain DNS resolution');
+assert.deepEqual(JSON.parse(first.input), {query: 'explain DNS resolution', weatherLocation: ''});
 root.close();
 assert.equal(first.running, true, 'Hiding Spotlight must not stop its AI process');
 event('progress', {text: 'Checking the lookup stages…'});
@@ -159,7 +159,8 @@ for (const [query, location, weather] of [
 ]) {
   context.input.text = 'ai: ' + query;
   root.startAi();
-  assert.deepEqual(Array.from(root.aiProcess.command).slice(-2), [location, weather],
-    'Only weather requests may send the saved location and select the weather schema');
+  assert.equal(Array.from(root.aiProcess.command).slice(-1)[0], weather, 'Only weather requests select the weather schema');
+  assert.equal(JSON.parse(root.aiProcess.input).weatherLocation, location, 'Only weather requests send the saved location');
+  assert.ok(!Array.from(root.aiProcess.command).includes('Berlin'), 'The saved location never travels in argv');
   root.stopAi();
 }

@@ -100,7 +100,7 @@ test("files ask the helper and keep private contents and odd names safe", () => 
   const row = { key: "file:/home/me/a #1?.png", kind: "file", title: "a #1?.png", subtitle: "/home/me",
     payload: { path: "/home/me/a #1?.png", dir: "/home/me" } }
   assert.deepEqual(Preview.need(row, ctx), { key: "file:/home/me/a #1?.png",
-    args: ["preview-file", "/home/me/a #1?.png"] })
+    args: ["--stdin-args", "preview-file"], stdin: JSON.stringify(["/home/me/a #1?.png"]) })
   const image = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", thumbnail: "/9j/AA==" } })
   assert.equal(block(image, "image").source, "data:image/jpeg;base64,/9j/AA==")
   for (const thumbnail of [undefined, "file:///home/me/private.jpg", "A".repeat(174768)]) {
@@ -114,11 +114,14 @@ test("files ask the helper and keep private contents and odd names safe", () => 
   const identity = "a".repeat(64)
   const locked = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", revealIdentity: identity } })
   assert.equal(block(locked, "status").text, "Hidden file — press Ctrl+R to reveal contents")
+  const lockedFolder = Preview.build(row, ctx, { state: "ready",
+    reply: { kind: "hidden", description: "Folder", revealIdentity: identity } })
+  assert.equal(block(lockedFolder, "status").text, "Hidden folder — press Ctrl+R to reveal contents")
   const revealedCtx = { ...ctx, fileReveal: { path: row.payload.path, identity } }
   assert.deepEqual(Preview.need(row, revealedCtx), { key: "file-reveal:" + identity + ":/home/me/a #1?.png",
-    args: ["reveal-file", "/home/me/a #1?.png", identity] })
+    args: ["--stdin-args", "reveal-file"], stdin: JSON.stringify(["/home/me/a #1?.png", identity]) })
   const other = { ...row, payload: { path: "/home/me/.other" } }
-  assert.deepEqual(Preview.need(other, revealedCtx).args, ["preview-file", "/home/me/.other"])
+  assert.deepEqual(Preview.need(other, revealedCtx).stdin, JSON.stringify(["/home/me/.other"]))
   const failed = Preview.build(row, ctx, { state: "error" })
   assert.equal(block(failed, "status").text, "Preview unavailable")
   const failedReveal = Preview.build(row, revealedCtx, { state: "error" })

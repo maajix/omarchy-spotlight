@@ -274,13 +274,13 @@ function overlay() {
     row: spec => spec, rebuild() { this.rebuilds++ }, rebuilds: 0,
     rows: [], indexOfKey(key) { return this.rows.findIndex(row => row.key === key) },
     bumpUsage() {}, dismiss() { this.opened = false; this.pendingCurrency = null },
-    copyCalls: [],
+    copyCalls: [], copyText(text) { this.copyCalls.push(text) },
     stopCurrencyProcess() { this.stops++ }, stops: 0 }
   const timer = { running: false, stop() { this.running = false }, restart() { this.running = true } }
   const context = vm.createContext({ root, currencyDebounce: timer,
     suggestDebounce: { stop() {} }, suggestProc: { running: false }, Currency, Query, Units,
     Util: { clamp: (v, min, max) => Math.min(max, Math.max(min, v)),
-      execArgv: argv => root.copyCalls.push(argv) },
+      execArgv: argv => { throw new Error("unexpected argv " + argv) } },
     Date: { now: () => NOW }, Calc: { evaluate: () => null },
     NaturalTime: { parseReminder: () => null, parseEvent: () => null },
     Web: { detectUrl: () => "", canonicalEngine: key => key }, Fuzzy: { MATCH_EXACT: 100 } })
@@ -367,7 +367,7 @@ test("Enter on a loading rate copies the completed result", () => {
   const request = Currency.begin(root.currencySession)
   timer.stop()
   root.loadCurrency(JSON.stringify(reply()), request)
-  assert.deepEqual(Array.from(root.copyCalls[0]), ["wl-copy", "--", "92.34"])
+  assert.deepEqual(root.copyCalls, ["92.34"])
   assert.equal(root.opened, false)
 })
 
@@ -390,7 +390,7 @@ test("Enter on a mixed expression waits for every rate before copying", () => {
   const second = Currency.begin(root.currencySession, NOW)
   root.loadCurrency(JSON.stringify(reply({ base: "JPY", rate: 0.5 })), second)
   assert.equal(root.rows[0].title, "5.5 EUR")
-  assert.deepEqual(Array.from(root.copyCalls[0]), ["wl-copy", "--", "5.5"])
+  assert.deepEqual(root.copyCalls, ["5.5"])
 })
 
 test("QML filters, unit precedence, loading rows and copy payloads", () => {

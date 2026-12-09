@@ -54,7 +54,7 @@ from datetime import date, datetime, timezone
 from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
-from ai_artifacts import VALIDATORS as ARTIFACT_VALIDATORS, unsafe
+from ai_artifacts import VALIDATORS as ARTIFACT_VALIDATORS, source as artifact_source, unsafe
 from system_metrics import snapshot as system_snapshot
 from gallery_images import fetch as fetch_gallery_image, normalize as normalize_image, IMAGE_BYTES
 
@@ -188,6 +188,10 @@ PREVIEW_LOG_BYTES = 16 * 1024
 PREVIEW_SECRET_DIRS = frozenset({".ssh", ".gnupg", ".password-store", ".kube", ".docker"})
 PREVIEW_SECRET_NAMES = ("id_*", "*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx", ".env", ".env.*",
                         ".netrc", ".pgpass", ".npmrc", "*credentials*", "*secret*", "*.gpg", "*.age")
+# Names that often hold secrets but also ordinary files; shown after Ctrl+R.
+PREVIEW_REVEAL_NAMES = ("*password*", "*passwd*", "*token*", "*.ovpn", "*.kdb", "*.jks", "*.keystore",
+                        "*.ppk", "*.tfstate", "*.tfstate.*", "*.tfvars", "*kubeconfig*", "*history*",
+                        "wallet.dat")
 
 REMINDER_BYTES = 256 * 1024
 REMINDER_DEADLINE = 3.0
@@ -1760,22 +1764,60 @@ def cmd_read_clipboard():
     emit({"items": rows, "key": key.hex()})
 
 
+def _wl_copy(payload):
+    # Not run_bounded: wl-copy forks a daemon that has to outlive this call in
+    # order to serve the selection, and tearing down the process group would
+    # take that daemon with it. The text goes over stdin because the daemon
+    # keeps its argv, which other local accounts can read, until the next copy.
+    try:
+        subprocess.run(["wl-copy"], input=payload, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Denied("wl-copy failed: %s" % type(exc).__name__)
+
+
 def cmd_clipboard_copy(argv):
     _, raw = _clipboard_entry(argv)
     payload = raw
     if len(raw) > CLIP_TEXT_BYTES:
         # The source is valid UTF-8; only a trailing partial character can be lost.
         payload = raw[:CLIP_TEXT_BYTES].decode("utf-8", "ignore").encode("utf-8")
-    # Not run_bounded: wl-copy forks a daemon that has to outlive this call in
-    # order to serve the selection, and tearing down the process group would
-    # take that daemon with it. A plain bounded wait on the parent is right
-    # here — the input is a fixed size and the argv has no operands at all.
-    try:
-        subprocess.run(["wl-copy"], input=payload, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=5, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise Denied("wl-copy failed: %s" % type(exc).__name__)
+    _wl_copy(payload)
     emit({"copied": len(payload)})
+
+
+def cmd_copy_text(argv):
+    if argv:
+        raise Denied("copy-text reads the text from stdin")
+    payload = read_stdin(COPY_TEXT_BYTES)
+    _wl_copy(payload)
+    emit({"copied": len(payload)})
+
+
+def cmd_write_prefill(argv):
+    """Hand a command to spotlight-prefill.bash through a private file.
+
+    A terminal keeps its argv for its whole lifetime, where other local
+    accounts could read it; this file is 0600 and the script deletes it.
+    """
+    if argv:
+        raise Denied("write-prefill reads the text from stdin")
+    text = read_stdin(PREFILL_BYTES)
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not runtime.startswith("/"):
+        raise Denied("no private runtime directory")
+    directory = os.path.join(runtime, "omarchy-spotlight")
+    try:
+        os.mkdir(directory, 0o700)
+    except FileExistsError:
+        pass
+    info = os.lstat(directory)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Denied("runtime directory is not private")
+    fd, path = tempfile.mkstemp(prefix="prefill-", dir=directory)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(text)
+    emit({"path": path})
 
 
 def cmd_reminders():
@@ -2313,10 +2355,12 @@ def _preview_secret_path(path):
         and not name.endswith(".pub")
 
 
-def _preview_is_hidden(path):
-    """Require explicit reveal for other dotfiles and files under dot-directories."""
-    return any(part.startswith(".") and part not in (".", "..")
-               for part in path.split("/"))
+def _preview_needs_reveal(path):
+    """Dotfiles, dot-directories and credential-looking names wait for Ctrl+R."""
+    if any(part.startswith(".") and part not in (".", "..") for part in path.split("/")):
+        return True
+    name = os.path.basename(path).lower()
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in PREVIEW_REVEAL_NAMES)
 
 
 def _preview_opened_path(pointer):
@@ -2383,14 +2427,15 @@ def cmd_preview_file(argv, browse=False, reveal=False):
         if _preview_secret_path(os.path.normpath(path)) or _preview_secret_path(opened_path):
             emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Private file"))
             return
-        if reveal and (not stat.S_ISREG(info.st_mode)
+        if reveal and (not (folder or stat.S_ISREG(info.st_mode))
                        or identity != _preview_file_identity(path, opened_path, info)):
             raise Denied("file changed")
         if not (folder or stat.S_ISREG(info.st_mode)):
             emit(dict(out, kind="other", description="Special file"))
             return
-        if not reveal and not folder and (_preview_is_hidden(path) or _preview_is_hidden(opened_path)):
-            emit(dict(out, kind="hidden", description=mime or "Hidden file",
+        # Browsing into a folder is already the user's explicit choice.
+        if not (reveal or browse and folder) and (_preview_needs_reveal(path) or _preview_needs_reveal(opened_path)):
+            emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Hidden file",
                       revealIdentity=_preview_file_identity(path, opened_path, info)))
             return
         # Open the pinned object for I/O through its descriptor.
@@ -2411,11 +2456,10 @@ def cmd_preview_file(argv, browse=False, reveal=False):
                 return
             if reveal and identity != _preview_file_identity(path, opened_path, current):
                 raise Denied("file changed")
-            if not reveal and not folder and _preview_is_hidden(opened_path):
-                # The object the descriptor resolved to is hidden even though
-                # the selected path was not: the reveal gate follows the file
-                # that is actually about to be read.
-                emit(dict(out, kind="hidden", description=mime or "Hidden file",
+            if not (reveal or browse and folder) and _preview_needs_reveal(opened_path):
+                # The selected path was ordinary but the descriptor resolved to
+                # a private one: the gate follows what is about to be read.
+                emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Hidden file",
                           revealIdentity=_preview_file_identity(path, opened_path, current)))
                 return
             if folder:
@@ -3154,7 +3198,7 @@ def cmd_tldr(argv):
 
 
 def cmd_write_ics(argv):
-    if len(argv) != 1 or not ICS_STAMP_RE.match(argv[0]):
+    if len(argv) != 1 or not ICS_STAMP_RE.fullmatch(argv[0]):
         raise Denied("bad event stamp")
     body = read_stdin(ICS_BYTES)
     if not body:
@@ -3558,7 +3602,7 @@ def _chord_is_known(chord, bound, unknown_mods):
 
 
 def cmd_write_binding(argv):
-    if len(argv) != 1 or "+" not in argv[0] or not CHORD_RE.match(argv[0]):
+    if len(argv) != 1 or "+" not in argv[0] or not CHORD_RE.fullmatch(argv[0]):
         raise Denied("bad chord")
     chord = argv[0]
     unbind = 'hl.unbind("%s")' % chord
@@ -3812,19 +3856,28 @@ def local_dashboard(card):
 
 
 def cmd_ai(argv):
-    if (len(argv) not in (4, 5, 6) or argv[0] not in ("claude", "codex")
+    if (len(argv) not in (4, 5) or argv[0] not in ("claude", "codex")
             or argv[3] not in ("true", "false")
-            or (len(argv) == 6 and argv[5] not in ("true", "false"))):
+            or (len(argv) == 5 and argv[4] not in ("true", "false"))):
         raise Denied("unknown AI provider")
     provider, model, effort, web_search = argv[:4]
-    weather_location = argv[4] if len(argv) >= 5 else ""
-    weather_request = argv[5] == "true" if len(argv) == 6 else False
+    weather_request = len(argv) == 5 and argv[4] == "true"
+    # The question and the saved location are private, so they come over stdin.
+    try:
+        request = json.loads(read_stdin(4096))
+    except ValueError:
+        raise Denied("AI request must be JSON") from None
+    if not isinstance(request, dict):
+        raise Denied("AI request must be JSON")
+    query, weather_location = request.get("query"), request.get("weatherLocation", "")
+    if not isinstance(query, str) or not isinstance(weather_location, str):
+        raise Denied("AI request must be JSON")
     if (len(weather_location) > 120 or weather_location != weather_location.strip()
             or any(ord(char) < 32 or unicodedata.category(char) == "Cf" for char in weather_location)):
         raise Denied("invalid weather location")
     if (model and not AI_MODEL_RE.fullmatch(model)) or (effort and effort not in AI_EFFORTS):
         raise Denied("invalid AI model or effort")
-    query = read_stdin(4096).decode("utf-8", "replace").strip()
+    query = query.strip()
     if not query or len(query) > 512:
         raise Denied("AI query must be 1–512 characters")
     schema_name = "ai-weather-result.schema.json" if weather_request else "ai-result.schema.json"
@@ -4101,20 +4154,16 @@ def cmd_ai(argv):
     encoded = (json.dumps({"structured_output": final}) if provider == "claude"
                else final if isinstance(final, str) else json.dumps(final)).encode()
     result = ai_result(encoded, provider, web_search == "true", weather_request)
-    gallery_deadline = time.monotonic() + AI_GALLERY_DEADLINE
     for index, card in enumerate(result.get("artifacts", [])):
         if card["type"] == "dashboard":
             emit({"event": "progress", "text": "\nCollecting local system snapshot…"})
             sys.stdout.flush()
             result["artifacts"][index] = local_dashboard(card)
         elif card["type"] == "gallery":
-            emit({"event": "progress", "text": "\nLoading image previews…"})
-            sys.stdout.flush()
-            try:
-                result["artifacts"][index] = local_gallery(card, gallery_deadline)
-            except (OSError, Denied) as exc:
-                for image in card["images"]:
-                    image.update({"id": "", "previewUrl": "", "error": clamp_text(str(exc), 160)})
+            # Image hosts come from the answer; they are contacted only after the
+            # user asks for previews (gallery-preview).
+            for image in card["images"]:
+                image.update({"id": "", "previewUrl": "", "error": ""})
     emit_ai_result(result)
 
 
@@ -4200,10 +4249,17 @@ def cmd_gallery(args):
 
 
 def cmd_map_preview(args):
-    if len(args) != 3:
+    # The location arrives over stdin, so a process listing shows only the
+    # command name, never the coordinates the user approved.
+    if args:
+        raise Denied("Map coordinates are read from stdin")
+    try:
+        request = json.loads(read_stdin(MAP_REQUEST_BYTES))
+        latitude, longitude, zoom = float(request["latitude"]), float(request["longitude"]), request["zoom"]
+    except (ValueError, KeyError, TypeError):
         raise Denied("Expected latitude, longitude and zoom")
-    latitude, longitude = map(float, args[:2])
-    zoom = int(args[2])
+    if isinstance(zoom, bool) or not isinstance(zoom, int):
+        raise Denied("Invalid map coordinates or zoom")
     if not (-90 <= latitude <= 90 and -180 <= longitude <= 180 and 0 <= zoom <= 22):
         raise Denied("Invalid map coordinates or zoom")
     center = f"{longitude:.5f},{latitude:.5f}"
@@ -4212,14 +4268,115 @@ def cmd_map_preview(args):
     emit({"thumbnail": base64.b64encode(data).decode("ascii")})
 
 
+MAP_REQUEST_BYTES = 256
+STDIN_ARGS_BYTES = 16 * 1024
+COPY_TEXT_BYTES = 1024 * 1024
+PREFILL_BYTES = 64 * 1024
+PASTE_CHARS = 4096
+PASTE_DEADLINE = 1.5
+# Qt's text() prefers these, in this order; text/html and friends never paste.
+PASTE_TYPES = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT")
+
+
+def cmd_paste_text(args):
+    """Read clipboard text for a field paste, bounded before Quickshell sees it.
+
+    Qt's own paste reads the whole selection on the shell thread and only then
+    applies the field's maximumLength, so a huge or stalled clipboard owner can
+    freeze the desktop. Here the owner gets PASTE_DEADLINE seconds and at most
+    four bytes per allowed character, and the field receives only that prefix.
+    """
+    if len(args) != 2 or args[0] not in ("clipboard", "primary") or not args[1].isdigit():
+        raise Denied("Expected clipboard or primary and a character limit")
+    chars = int(args[1])
+    if not 1 <= chars <= PASTE_CHARS:
+        raise Denied("Invalid paste limit")
+    selection = ["--primary"] if args[0] == "primary" else []
+    end = time.monotonic() + PASTE_DEADLINE
+    raw, truncated, status = run_bounded(["wl-paste", "--list-types"] + selection, 4096, PASTE_DEADLINE,
+                                         want_status=True)
+    offered = set(raw.decode("utf-8", "replace").splitlines()) if status == 0 and not truncated else set()
+    mime = next((kind for kind in PASTE_TYPES if kind in offered), None)
+    if mime is None:
+        emit({"text": ""})
+        return
+    remaining = end - time.monotonic()
+    if remaining <= 0:
+        raise Denied("Clipboard did not answer in time")
+    raw, truncated, status = run_bounded(["wl-paste", "--no-newline", "--type", mime] + selection,
+                                         chars * 4, remaining, want_status=True)
+    # run_bounded reports the byte cap and the deadline alike as truncated; only
+    # a full cap is the field's length limit, a short read is a stalled owner.
+    if truncated and len(raw) < chars * 4:
+        raise Denied("Clipboard did not answer in time")
+    if not truncated and status != 0:
+        raise Denied("Clipboard text unavailable")
+    # A cut can split a UTF-8 sequence; dropping the partial tail beats a U+FFFD.
+    emit({"text": raw.decode("utf-8", "ignore")[:chars]})
+
+
+GALLERY_REQUEST_BYTES = 20 * 1024
+
+
+def cmd_gallery_preview(argv):
+    """Fetch previews for the gallery images the user chose to load."""
+    if argv:
+        raise Denied("gallery-preview reads the image URLs from stdin")
+    try:
+        urls = json.loads(read_stdin(GALLERY_REQUEST_BYTES)).get("imageUrls")
+    except (ValueError, AttributeError):
+        raise Denied("expected image URLs") from None
+    if (not isinstance(urls, list) or not 1 <= len(urls) <= 8
+            or not all(isinstance(url, str) and 0 < len(url) <= 2048 for url in urls)):
+        raise Denied("expected 1–8 image URLs")
+    try:
+        urls = [artifact_source(url) for url in urls]
+    except ValueError:
+        raise Denied("invalid image URL") from None
+    card = {"images": [{"imageUrl": url} for url in urls]}
+    try:
+        card = local_gallery(card)
+    except (OSError, Denied) as exc:
+        for image in card["images"]:
+            image.update({"id": "", "previewUrl": "", "error": clamp_text(str(exc), 160)})
+    emit({"images": [{key: image[key] for key in ("id", "previewUrl", "error")} for image in card["images"]]})
+
+
+COMMANDS["gallery-preview"] = (cmd_gallery_preview, True)
+COMMANDS["copy-text"] = (cmd_copy_text, True)
+COMMANDS["write-prefill"] = (cmd_write_prefill, True)
+COMMANDS["paste-text"] = (cmd_paste_text, True)
 COMMANDS["map-preview"] = (cmd_map_preview, True)
 COMMANDS["gallery"] = (cmd_gallery, True)
 COMMANDS["ai"] = (cmd_ai, True)
 
 
+def stdin_operands(argv):
+    """`--stdin-args <command>` reads the command's operands as a JSON list.
+
+    Another local account can read a process's argv, so the shell sends
+    queries, paths and links this way.
+    """
+    if len(argv) != 2:
+        raise Denied("--stdin-args takes only a command name")
+    try:
+        operands = json.loads(read_stdin(STDIN_ARGS_BYTES))
+    except ValueError:
+        raise Denied("operands must be a JSON list of strings") from None
+    if not isinstance(operands, list) or not all(isinstance(operand, str) for operand in operands):
+        raise Denied("operands must be a JSON list of strings")
+    return argv[1:] + operands
+
+
 def main(argv):
     signal.signal(signal.SIGINT, _handle_termination)
     signal.signal(signal.SIGTERM, _handle_termination)
+    if argv[:1] == ["--stdin-args"]:
+        try:
+            argv = stdin_operands(argv)
+        except Denied as exc:
+            sys.stdout.write(json.dumps({"ok": False, "error": str(exc)}) + "\n")
+            return 0
     if not argv or argv[0] not in COMMANDS:
         sys.stdout.write(json.dumps({"ok": False, "error": "unknown command"}) + "\n")
         return 0

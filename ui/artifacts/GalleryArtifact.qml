@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Effects
+import Quickshell.Io
 import qs.Commons
 import "../components"
 
@@ -11,6 +12,80 @@ ArtifactCard {
   property var actions: ({})
   property bool actionBusy: false
   signal imageActionRequested(string identity, string action)
+
+  // Fetching a preview tells the image host this user's address, so nothing
+  // is fetched until the user asks; a new answer asks again.
+  property bool approved: false
+  onArtifactChanged: approved = false
+  readonly property string hosts: (artifact.images || []).map(function(image) {
+    return String(image.imageUrl).split("/")[2] || ""
+  }).filter(function(host, index, all) { return host && all.indexOf(host) === index }).join(", ")
+
+  // The helper's reply is the only source of previews and action ids; ids
+  // and URLs from the AI answer itself are never trusted.
+  function preview(index) {
+    var image = request.item ? request.item.images[index] || {} : {}
+    return {
+      id: /^[0-9a-f]{64}$/.test(image.id) ? image.id : "",
+      previewUrl: /^file:\/\//.test(image.previewUrl) ? image.previewUrl : "",
+      error: typeof image.error === "string" ? image.error : ""
+    }
+  }
+
+  Loader {
+    id: request
+    active: gallery.approved
+    visible: false
+    sourceComponent: Item {
+      id: result
+      property var images: []
+      property string error: ""
+      property bool finished: false
+      Process {
+        id: fetcher
+        command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("../../bin/spotlight-helper")).replace(/^file:\/\//, "")),
+                  "gallery-preview"]
+        Component.onCompleted: {
+          fetcher.stdinEnabled = true
+          fetcher.running = true
+          fetcher.write(JSON.stringify({ imageUrls: gallery.artifact.images.map(function(image) { return image.imageUrl }) }))
+          fetcher.stdinEnabled = false
+        }
+        stdout: StdioCollector {
+          onStreamFinished: {
+            try {
+              var reply = JSON.parse(text)
+              if (reply.ok && Array.isArray(reply.images)) result.images = reply.images
+              else result.error = typeof reply.error === "string" ? reply.error : ""
+            } catch (error) {
+              result.images = []
+            } finally {
+              result.finished = true
+            }
+          }
+        }
+      }
+    }
+  }
+
+  RowLayout {
+    Layout.fillWidth: true
+    visible: !gallery.approved
+    spacing: 12
+    ArtifactText {
+      Layout.fillWidth: true
+      text: "Image previews load from " + gallery.hosts + "."
+      color: gallery.secondaryText
+    }
+    Pill {
+      chrome: gallery.actionChrome
+      text: "Load previews"
+      Accessible.role: Accessible.Button
+      Accessible.name: "Load image previews from " + gallery.hosts
+      onClicked: gallery.approved = true
+    }
+  }
+
   GridLayout {
     Layout.fillWidth: true
     columns: width < 500 ? 1 : 2
@@ -21,7 +96,9 @@ ArtifactCard {
       delegate: Rectangle {
         id: tile
         required property var modelData
-        readonly property bool ready: modelData.id !== "" && picture.status === Image.Ready
+        required property int index
+        readonly property var shown: gallery.preview(index)
+        readonly property bool ready: shown.id !== "" && picture.status === Image.Ready
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         Layout.fillHeight: true
@@ -44,7 +121,7 @@ ArtifactCard {
               objectName: "gallery-preview"
               anchors.fill: parent
               // Only the broker's sanitized local JPEG reaches Qt's image decoder.
-              source: tile.modelData.previewUrl || ""
+              source: tile.shown.previewUrl
               sourceSize { width: 1280; height: 720 }
               fillMode: Image.PreserveAspectFit
               asynchronous: true
@@ -69,7 +146,9 @@ ArtifactCard {
               horizontalAlignment: Text.AlignHCenter
               verticalAlignment: Text.AlignVCenter
               visible: picture.status !== Image.Ready
-              text: tile.modelData.error || (picture.status === Image.Loading ? "Loading preview…" : "Preview unavailable")
+              text: !gallery.approved ? "Preview not loaded"
+                : tile.shown.error || (request.item && request.item.error)
+                || (picture.status === Image.Loading || !(request.item && request.item.finished) ? "Loading preview…" : "Preview unavailable")
               color: gallery.mutedText
             }
           }
@@ -85,7 +164,7 @@ ArtifactCard {
               opacity: enabled ? 1 : 0.45
               Accessible.role: Accessible.Button
               Accessible.name: "Save " + tile.modelData.title
-              onClicked: gallery.imageActionRequested(tile.modelData.id, "save")
+              onClicked: gallery.imageActionRequested(tile.shown.id, "save")
             }
             Pill {
               chrome: gallery.actionChrome
@@ -94,7 +173,7 @@ ArtifactCard {
               opacity: enabled ? 1 : 0.45
               Accessible.role: Accessible.Button
               Accessible.name: "Apply " + tile.modelData.title + " as wallpaper"
-              onClicked: gallery.imageActionRequested(tile.modelData.id, "apply")
+              onClicked: gallery.imageActionRequested(tile.shown.id, "apply")
             }
             TextButton {
               chrome: gallery.actionChrome
@@ -105,7 +184,7 @@ ArtifactCard {
           }
           ArtifactText {
             Layout.fillWidth: true
-            text: gallery.actions[tile.modelData.id] || ""
+            text: gallery.actions[tile.shown.id] || ""
             visible: text !== ""
             color: gallery.secondaryText
             font.pixelSize: Style.font.caption + 1
