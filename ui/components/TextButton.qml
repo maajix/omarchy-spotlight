@@ -8,6 +8,8 @@ Text {
   property SpotlightPalette chrome: SpotlightPalette {}
   signal clicked()
 
+  // Labels can come from AI answers; rich text would render their markup.
+  textFormat: Text.PlainText
   activeFocusOnTab: true
   Keys.onSpacePressed: tb.clicked()
   Keys.onReturnPressed: tb.clicked()

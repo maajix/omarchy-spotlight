@@ -76,6 +76,57 @@ Item {
     return ["python3", root.helper].concat(args)
   }
 
+  function startHelper(proc, args) {
+    proc.run(root.helperArgv(["--stdin-args", args[0]]), args.slice(1))
+  }
+
+  function copyText(text) {
+    var proc = copyProcessComponent.createObject(root)
+    if (!proc) return
+    proc.stdinEnabled = true
+    proc.running = true
+    proc.write(String(text))
+    proc.stdinEnabled = false
+  }
+
+  Component {
+    id: copyProcessComponent
+    Process {
+      id: copyRun
+      command: root.helperArgv(["copy-text"])
+      onExited: Qt.callLater(function() { copyRun.destroy() })
+    }
+  }
+
+  // The terminal keeps its argv for its lifetime, so the command reaches
+  // spotlight-prefill.bash through a private file the helper writes.
+  function openPrefilledTerminal(text) {
+    var proc = prefillProcessComponent.createObject(root)
+    if (!proc) return
+    proc.stdinEnabled = true
+    proc.running = true
+    proc.write(String(text))
+    proc.stdinEnabled = false
+  }
+
+  Component {
+    id: prefillProcessComponent
+    Process {
+      id: prefillRun
+      command: root.helperArgv(["write-prefill"])
+      stdout: StdioCollector {
+        waitForEnd: true
+        onStreamFinished: {
+          var reply = root.helperReply(text)
+          if (reply && typeof reply.path === "string")
+            Util.execArgv(["omarchy-launch-terminal", "bash", "--rcfile",
+              root.pluginFolder + "/bin/spotlight-prefill.bash", "-s", "--", reply.path])
+          Qt.callLater(function() { prefillRun.destroy() })
+        }
+      }
+    }
+  }
+
   // Every helper call answers with a single JSON object carrying an `ok` flag.
   // A refusal is not an error path here — the caller keeps its defaults, which
   // is what failing closed looks like for a launcher.
@@ -151,7 +202,7 @@ Item {
     if (root.folderProcess) root.folderProcess.running = false
     var proc = folderProcessComponent.createObject(root, { path: r.payload.path })
     root.folderProcess = proc
-    proc.running = true
+    root.startHelper(proc, ["browse-directory", r.payload.path])
     return true
   }
 
@@ -197,11 +248,10 @@ Item {
 
   Component {
     id: folderProcessComponent
-    Process {
+    HelperProcess {
       id: folderRun
       required property string path
       property bool delivered: false
-      command: root.helperArgv(["browse-directory", path])
       stdout: StdioCollector {
         waitForEnd: true
         onStreamFinished: {
@@ -1032,9 +1082,9 @@ Item {
       ? ((root.settings.artifactSettings || {}).weather || {}).defaultLocation || "" : ""
     run.command = root.helperArgv(["ai", root.settings.aiProvider,
       root.settings.aiModel, root.settings.aiEffort, root.settings.aiWebSearch ? "true" : "false",
-      weatherLocation, weatherRequest ? "true" : "false"])
+      weatherRequest ? "true" : "false"])
     run.running = true
-    run.write(parsed.text)
+    run.write(JSON.stringify({ query: parsed.text, weatherLocation: weatherLocation }))
     run.stdinEnabled = false
   }
 
@@ -1854,13 +1904,12 @@ Item {
   // browser's scheme-handler prompt instead of reaching it.
   function openSpotifyJam(url) {
     jamProc.running = false
-    jamProc.command = root.helperArgv(["spotify-jam", String(url)])
-    jamProc.running = true
+    root.startHelper(jamProc, ["spotify-jam", String(url)])
   }
 
   property alias jamProc: jamProcess
 
-  Process {
+  HelperProcess {
     id: jamProcess
     stdout: StdioCollector {
       waitForEnd: true
@@ -1887,7 +1936,7 @@ Item {
   function runViewAction(step) {
     if (!step) return
     root.dismiss()
-    if (step.copy !== undefined) Util.execArgv(["wl-copy", "--", step.copy])
+    if (step.copy !== undefined) root.copyText(step.copy)
     else if (step.url) root.openUrl(step.url)
     else if (step.path) root.openPath(step.path)
     else if (step.terminal) root.openHeldTerminal(step.terminal, step.holdIf)
@@ -1923,8 +1972,7 @@ Item {
     var path = root.copyPathTarget()
     if (path === "") return
     root.dismiss()
-    // wl-copy over argv, never a shell string: the path is user data.
-    Util.execArgv(["wl-copy", "--", path])
+    root.copyText(path)
   }
 
   // The row Enter and Tab act on: the deliberate cursor, else the best row.
@@ -2025,13 +2073,10 @@ Item {
 
     case "copy":
       root.dismiss()
-      // wl-copy over argv, never a shell string: the text is user data.
       // Shift+Enter, on rows that offer it, puts the text on a terminal prompt
-      // unexecuted: bash gets it as $1 and the rc file moves it onto readline.
-      if (secondary && r.secondaryLabel)
-        Util.execArgv(["omarchy-launch-terminal", "bash", "--rcfile",
-          root.pluginFolder + "/bin/spotlight-prefill.bash", "-s", "--", String(r.payload.text || "")])
-      else Util.execArgv(["wl-copy", "--", String(r.payload.text || "")])
+      // unexecuted, so it can still be edited.
+      if (secondary && r.secondaryLabel) root.openPrefilledTerminal(String(r.payload.text || ""))
+      else root.copyText(String(r.payload.text || ""))
       break
 
     case "clipcopy":
@@ -2651,15 +2696,14 @@ Item {
     onTriggered: {
       suggestProc.running = false
       suggestProc.forQuery = suggestDebounce.forQuery
-      suggestProc.command = root.helperArgv(["suggest", suggestDebounce.pattern, root.settings.searchEngine || "g"])
-      suggestProc.running = true
+      root.startHelper(suggestProc, ["suggest", suggestDebounce.pattern, root.settings.searchEngine || "g"])
     }
   }
 
   // The helper builds the endpoint itself and reads it under a byte ceiling
   // and timeout, so neither a slow endpoint nor an oversized response can fill
   // the shell process.
-  Process {
+  HelperProcess {
     id: suggestProc
     property string forQuery: ""
     stdout: StdioCollector {
@@ -2677,8 +2721,7 @@ Item {
     onTriggered: {
       fileProc.running = false
       fileProc.forQuery = fileDebounce.forQuery
-      fileProc.command = root.helperArgv(["files", fileDebounce.dir, fileDebounce.pattern])
-      fileProc.running = true
+      root.startHelper(fileProc, ["files", fileDebounce.dir, fileDebounce.pattern])
     }
   }
 
@@ -2686,7 +2729,7 @@ Item {
   // a deep or slow tree can keep it walking long after the query is stale.
   // The helper holds an independent wall-clock deadline over it and tears the
   // whole process group down when it expires.
-  Process {
+  HelperProcess {
     id: fileProc
     property string forQuery: ""
     stdout: StdioCollector {
@@ -2724,12 +2767,11 @@ Item {
     onTriggered: {
       tldrProc.running = false
       tldrProc.forQuery = tldrDebounce.forQuery
-      tldrProc.command = root.helperArgv(["tldr", tldrDebounce.text])
-      tldrProc.running = true
+      root.startHelper(tldrProc, ["tldr", tldrDebounce.text])
     }
   }
 
-  Process {
+  HelperProcess {
     id: tldrProc
     property string forQuery: ""
     stdout: StdioCollector {
@@ -3233,12 +3275,15 @@ Item {
             elide: Text.ElideRight
           }
 
+          BoundedPaste { id: searchPaste; target: input }
+
           // BeforeItem so navigation and activation win over text editing;
           // anything not handled here falls through to normal typing, which
           // keeps Ctrl+V, selection and caret movement intact.
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: function(event) {
             typingGuard.restart()
+            if (searchPaste.handleKey(event)) return
             if (root.aiActive) {
               if (event.key === Qt.Key_Escape) {
                 root.dismiss()
@@ -3282,7 +3327,7 @@ Item {
                     && input.selectedText.length === 0))) {
               var entry = root.folderRows[root.folderIndex]
               if (entry && entry.kind === "file") {
-                if (event.key === Qt.Key_C) Util.execArgv(["wl-copy", "--", entry.payload.path])
+                if (event.key === Qt.Key_C) root.copyText(entry.payload.path)
                 else root.openPath(event.modifiers & Qt.ShiftModifier ? entry.payload.dir : entry.payload.path)
               }
               event.accepted = true
@@ -3606,7 +3651,7 @@ Item {
         progress: root.aiProgress
         result: root.aiResult
         helperCommand: root.helperArgv([])
-        onCopyRequested: function(value) { Util.execArgv(["wl-copy", "--", value]) }
+        onCopyRequested: function(value) { root.copyText(value) }
         onOpenRequested: function(url) { root.openUrl(url) }
         onBackRequested: { root.aiActive = false; root.rebuild(); input.forceActiveFocus() }
         onDismissRequested: root.dismiss()

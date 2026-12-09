@@ -28,13 +28,17 @@ def fetch(url, run, geometry="2560x1440", output_bytes=IMAGE_BYTES):
     address = public_addresses(raw)[0]
     pinned = "[" + address + "]" if ":" in address else address
     # No redirects, proxy or curlrc; the TLS hostname stays intact while DNS is pinned.
+    # The URL reaches curl as a config file on stdin: it can carry a location or
+    # search terms, and a process listing must not show them.
+    config = 'url = "' + url.replace("\\", "\\\\").replace('"', '\\"') + '"\n'
     with tempfile.TemporaryDirectory(prefix="spotlight-image-") as directory:
         original, normalized = os.path.join(directory, "input"), os.path.join(directory, "image.jpg")
         raw, truncated, status = run([
             "curl", "-q", "--silent", "--fail", "--noproxy", "*", "--proto", "=https",
             "--resolve", host + ":443:" + pinned, "--connect-timeout", "3", "--max-time", "8",
-            "--max-filesize", str(IMAGE_BYTES), "--output", original, "--write-out", "%{http_code}", url
-        ], 256, 9, want_status=True)
+            "--max-filesize", str(IMAGE_BYTES), "--output", original, "--write-out", "%{http_code}",
+            "--globoff", "--config", "-"
+        ], 256, 9, want_status=True, stdin_bytes=config.encode())
         if truncated or status != 0 or raw != b"200" or os.path.getsize(original) > IMAGE_BYTES:
             raise ValueError("Image download failed or exceeded its limit")
         return normalize(original, normalized, run, geometry, output_bytes)

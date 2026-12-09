@@ -19,17 +19,32 @@ with tempfile.TemporaryDirectory(prefix="spotlight-qml-check-") as directory:
     subprocess.run(["magick", "-size", "320x180", "gradient:#234b68-#9be4ef", str(image)], check=True, timeout=5)
     (directory / "bin").mkdir()
     payload = json.dumps({"ok": True, "thumbnail": base64.b64encode(image.read_bytes()).decode()})
-    (directory / "bin/spotlight-helper").write_text("print(" + repr(payload) + ")")
     portrait = directory / "portrait.jpg"
     subprocess.run(["magick", "-size", "180x320", "gradient:#234b68-#9be4ef", str(portrait)], check=True, timeout=5)
+    calls = directory / "calls"
+    # Answers only when the request arrives over stdin, never in argv, and logs
+    # each call so the test can prove nothing was fetched before consent.
+    (directory / "bin/spotlight-helper").write_text(
+        "import json, sys\n"
+        "argv, request = sys.argv[1:], json.loads(sys.stdin.read() or 'null')\n"
+        "open(" + repr(str(calls)) + ", 'a').write(json.dumps(argv) + '\\n')\n"
+        "if argv == ['map-preview'] and request == {'latitude': 52.52, 'longitude': 13.405, 'zoom': 12}:\n"
+        "    print(" + repr(payload) + ")\n"
+        "elif argv == ['gallery-preview'] and request and request.get('imageUrls'):\n"
+        "    print(json.dumps({'ok': True, 'images': [{'id': 'a' * 64, 'error': '', 'previewUrl': "
+        + repr(portrait.as_uri()) + " if index == 0 else " + repr(image.as_uri()) + "}"
+        " for index in range(len(request['imageUrls']))]}))\n"
+        "else:\n"
+        "    print('{\"ok\": false}')\n")
     for fixture in fixtures:
         if fixture["type"] == "gallery":
-            for index, entry in enumerate(fixture["images"]):
-                entry["previewUrl"] = (portrait if index == 0 else image).as_uri()
+            for entry in fixture["images"]:
+                entry["previewUrl"] = image.as_uri()
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
     (directory / "ui").symlink_to(ROOT / "ui")
     (directory / "lib").symlink_to(ROOT / "lib")
     (directory / "shell.qml").write_text('''import Quickshell
+import Quickshell.Io
 import QtQuick
 import QtQuick.Window
 import "ui/artifacts"
@@ -38,6 +53,7 @@ import "ui/panels"
 ShellRoot {
   id: root
   property SpotlightPalette chrome: SpotlightPalette {}
+  function calls() { callLog.reload(); return callLog.loaded ? callLog.text() : "" }
   function button(item, text) {
     if (item.text === text && typeof item.clicked === "function") return item
     var children = item.children || []
@@ -87,6 +103,12 @@ ShellRoot {
     var children = item.children || []
     for (var i = 0; i < children.length; i++) checkComparisonRows(children[i], host, positions)
   }
+  function checkNoGalleryPreview(item) {
+    if (item.objectName === "gallery-preview" && String(item.source) !== "")
+      throw new Error("Gallery preview loaded before consent")
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) checkNoGalleryPreview(children[i])
+  }
   function checkGalleryPreviews(item) {
     if (item.objectName === "gallery-preview") {
       if (item.status !== Image.Ready) throw new Error("Gallery preview is not ready")
@@ -126,6 +148,7 @@ ShellRoot {
       busy: true
       result: {"kind": "answer", "text": "", "commands": [], "artifacts": [{"type": "checklist", "id": "fixture-migration", "title": "Server migration", "note": "Suggested preparation. Check off tasks as you finish them.", "sourceUrl": "", "retrievedAt": "", "items": [{"title": "Verify backups", "description": "Create a fresh backup and test restoring a small file."}, {"title": "Plan the maintenance window", "description": "Notify users and record the expected downtime."}, {"title": "Prepare rollback", "description": "Keep the old server available until verification is complete."}]}]}
     }
+    FileView { id: callLog; path: "' + str(calls) + '"; blockLoading: true; printErrors: false }
     Timer {
       property int stage: 0
       property var saved: null
@@ -137,6 +160,11 @@ ShellRoot {
           var height = cards.itemAt(i).implicitHeight
           if (!isFinite(height) || height <= 0) throw new Error("Card failed to lay out: " + i)
           var host = cards.itemAt(i)
+          if (stage === 0 && host.artifact.type === "gallery") {
+            root.checkNoGalleryPreview(host)
+            if (root.calls() !== "") throw new Error("Helper ran before consent: " + root.calls())
+            root.button(host, "Load previews").clicked()
+          }
           if (stage === 0 && host.artifact.type === "map") {
             var image = root.mapImage(host)
             if (!image || String(image.source) !== "") throw new Error("Map loaded before consent")

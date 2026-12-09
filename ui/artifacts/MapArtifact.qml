@@ -25,9 +25,17 @@ ColumnLayout {
       property string thumbnail: ""
       property bool finished: false
       Process {
-        running: true
+        id: fetcher
+        // The approved location goes over stdin; a process listing shows only
+        // the command name.
         command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("../../bin/spotlight-helper")).replace(/^file:\/\//, "")),
-                  "map-preview", String(map.latitude), String(map.longitude), String(map.zoom)]
+                  "map-preview"]
+        Component.onCompleted: {
+          fetcher.stdinEnabled = true
+          fetcher.running = true
+          fetcher.write(JSON.stringify({ latitude: map.latitude, longitude: map.longitude, zoom: map.zoom }))
+          fetcher.stdinEnabled = false
+        }
         stdout: StdioCollector {
           onStreamFinished: {
             try {

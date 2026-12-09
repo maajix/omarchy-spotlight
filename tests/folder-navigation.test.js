@@ -73,12 +73,20 @@ function keyboard() {
   const select = source.match(/  function select\(delta\) \{([\s\S]*?)\n  \}/)
   root.select = new Function("root", "pointerGate", "resultList", "ListView",
     "return function(delta) {" + select[1] + "}")(root, {reset() {}}, {positionViewAtIndex() {}}, {})
-  const copied = []
-  const press = new Function("root", "Qt", "typingGuard", "input", "Util",
+  const copied = [], pasted = []
+  root.copyText = text => copied.push(text)
+  // Stands in for BoundedPaste.handleKey: only the platform paste chord matches.
+  const searchPaste = {handleKey(event) {
+    if (!event.paste) return false
+    event.accepted = true
+    pasted.push(event)
+    return true
+  }}
+  const press = new Function("root", "Qt", "typingGuard", "input", "Util", "searchPaste",
     "return function(event) {" + match[1] + "}")(root, Qt, {restart() {}}, input,
-      {execArgv: argv => copied.push(argv)})
-  return {root, input, copied, key(name, modifiers = 0, text = "") {
-    const event = {key: Qt["Key_" + name], modifiers, text, accepted: false}
+      {execArgv: argv => copied.push(argv)}, searchPaste)
+  return {root, input, copied, pasted, key(name, modifiers = 0, text = "", paste = false) {
+    const event = {key: Qt["Key_" + name], modifiers, text, accepted: false, paste}
     press(event)
     return event
   }}
@@ -142,7 +150,7 @@ test("folder copy preserves selected query text and otherwise copies the entry p
   assert.deepEqual(copied, [])
   input.selectedText = ""
   assert.equal(key("C", 1).accepted, true)
-  assert.deepEqual(copied, [["wl-copy", "--", "/parent/0"]])
+  assert.deepEqual(copied, ["/parent/0"])
 })
 
 test("partial folder listings show the actual displayed count", () => {
@@ -230,4 +238,19 @@ test("Ctrl+R applies only to a locked preview of the current selection", () => {
   assert.equal(root.previewData, null)
   assert.equal(root.cancelled, true)
   assert.equal(root.scheduled, true)
+})
+
+test("paste goes through the bounded reader before any other key handling", () => {
+  for (const aiActive of [false, true]) {
+    const {root, input, pasted, key} = keyboard()
+    root.aiActive = aiActive
+    const event = key("V", 1, "", true)
+    assert.equal(event.accepted, true)
+    assert.equal(pasted.length, 1)
+    assert.equal(input.text, "query")
+    assert.equal(root.folderPath, "/parent")
+  }
+  const {pasted, key} = keyboard()
+  assert.equal(key("V", 0, "v").accepted, false)
+  assert.equal(pasted.length, 0)
 })

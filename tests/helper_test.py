@@ -511,9 +511,9 @@ class HelperTests(unittest.TestCase):
                         with self.subTest(model=model, fail=fail):
                             if fail:
                                 with self.assertRaisesRegex(HELPER.Denied, "provider failed"):
-                                    run(HELPER.cmd_ai, ["codex", model, "", "false"], b"hello")
+                                    run(HELPER.cmd_ai, ["codex", model, "", "false"], b'{"query": "hello"}')
                             else:
-                                reply = run(HELPER.cmd_ai, ["codex", model, "", "false"], b"hello")
+                                reply = run(HELPER.cmd_ai, ["codex", model, "", "false"], b'{"query": "hello"}')
                                 self.assertEqual(reply["result"]["artifacts"], [])
         self.assertEqual(len(set(directories)), 4)
         self.assertTrue(all(not directory.exists() for directory in directories))
@@ -534,7 +534,7 @@ class HelperTests(unittest.TestCase):
                 return b"", False, 0
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run) as bounded:
-                reply = run(HELPER.cmd_ai, [provider, "test-model", "high", "true"], b"show me an scp command")
+                reply = run(HELPER.cmd_ai, [provider, "test-model", "high", "true"], b'{"query": "show me an scp command"}')
             self.assertEqual(reply["result"], {**result, "artifacts": []})
             argv, cap, deadline, prompt = bounded.call_args.args
             self.assertEqual(argv[0], provider)
@@ -584,7 +584,7 @@ class HelperTests(unittest.TestCase):
             return b"", False, 0
         with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/codex"), \
              mock.patch.object(HELPER, "run_bounded", side_effect=fake_off):
-            run(HELPER.cmd_ai, ["codex", "", "", "false"], b"hello")
+            run(HELPER.cmd_ai, ["codex", "", "", "false"], b'{"query": "hello"}')
 
     def test_weather_artifacts_require_web_search_and_complete_sourced_values(self):
         from datetime import date, timedelta
@@ -659,7 +659,8 @@ class HelperTests(unittest.TestCase):
         for provider in ("codex", "claude"):
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
-                reply = run(HELPER.cmd_ai, [provider, "", "", "true", "Tokyo", "true"], b"weather today")
+                reply = run(HELPER.cmd_ai, [provider, "", "", "true", "true"],
+                             b'{"query": "weather today", "weatherLocation": "Tokyo"}')
             self.assertEqual(reply["result"]["artifacts"][0]["variant"], "forecast")
 
     def test_ai_model_catalogs_follow_local_cli_options(self):
@@ -1157,6 +1158,170 @@ class HelperTests(unittest.TestCase):
                     os.environ.pop("HOME", None)
                 else:
                     os.environ["HOME"] = old_home
+
+
+class MarketplaceReviewTests(unittest.TestCase):
+    def test_map_preview_reads_coordinates_from_stdin_only(self):
+        with mock.patch.object(HELPER, "fetch_gallery_image", return_value=b"jpeg") as fetch:
+            reply = run(HELPER.cmd_map_preview, [], b'{"latitude": 52.52, "longitude": 13.405, "zoom": 12}')
+        self.assertEqual(reply, {"ok": True, "thumbnail": base64.b64encode(b"jpeg").decode()})
+        self.assertIn("center=13.40500,52.52000", fetch.call_args.args[0])
+        with mock.patch.object(HELPER, "fetch_gallery_image") as fetch:
+            for argv, stdin in ((["52.52", "13.405", "12"], b""),
+                                ([], b'{"latitude": 95, "longitude": 13.4, "zoom": 12}'),
+                                ([], b'{"latitude": 52.5, "longitude": 13.4, "zoom": true}'),
+                                ([], b'{"latitude": 52.5, "longitude": 13.4, "zoom": 12.5}'),
+                                ([], b'{"latitude": "NaN", "longitude": 13.4, "zoom": 12}'),
+                                ([], b'{"latitude": 52.5}'),
+                                ([], b"x" * 300)):
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_map_preview, argv, stdin)
+            fetch.assert_not_called()
+
+    def fake_wl_paste(self, directory, body):
+        script = Path(directory) / "wl-paste"
+        script.write_text("#!/usr/bin/env python3\nimport sys, time\n"
+                          "if '--list-types' in sys.argv:\n"
+                          "    print('text/html'); print('text/plain;charset=utf-8'); sys.exit(0)\n"
+                          "open(sys.argv[0] + '.argv', 'w').write(' '.join(sys.argv[1:]))\n" + body)
+        script.chmod(0o755)
+        return mock.patch.dict(os.environ, PATH=directory + os.pathsep + os.environ.get("PATH", ""))
+
+    def test_paste_text_is_bounded_in_bytes_and_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # A huge clipboard is cut at four bytes per allowed character, and
+            # a split UTF-8 sequence at the cut is dropped, not replaced.
+            with self.fake_wl_paste(directory, "sys.stdout.write('é' * 4000000)\n"):
+                started = time.monotonic()
+                reply = run(HELPER.cmd_paste_text, ["primary", "5"])
+                self.assertLess(time.monotonic() - started, 1.5)
+            self.assertEqual(reply, {"ok": True, "text": "ééééé"})
+            argv = (Path(directory) / "wl-paste.argv").read_text().split()
+            self.assertEqual(argv, ["--no-newline", "--type", "text/plain;charset=utf-8", "--primary"])
+            # A stalled owner is abandoned at the deadline.
+            with self.fake_wl_paste(directory, "sys.stdout.write('ab'); sys.stdout.flush(); time.sleep(10)\n"):
+                started = time.monotonic()
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_paste_text, ["clipboard", "512"])
+                self.assertLess(time.monotonic() - started, HELPER.PASTE_DEADLINE + 1)
+            with self.fake_wl_paste(directory, "sys.stdout.write('USD')\n"):
+                self.assertEqual(run(HELPER.cmd_paste_text, ["clipboard", "3"]), {"ok": True, "text": "USD"})
+        for argv in ([], ["clipboard"], ["secondary", "3"], ["clipboard", "0"], ["clipboard", "-1"],
+                     ["clipboard", "4097"], ["clipboard", "3", "x"]):
+            with self.assertRaises(HELPER.Denied):
+                run(HELPER.cmd_paste_text, argv)
+
+    def test_paste_text_never_pastes_non_plain_types(self):
+        with mock.patch.object(HELPER, "run_bounded", return_value=(b"text/html\nimage/png\n", False, 0)) as bounded:
+            self.assertEqual(run(HELPER.cmd_paste_text, ["clipboard", "512"]), {"ok": True, "text": ""})
+        self.assertEqual(bounded.call_count, 1)
+
+    def test_copy_text_sends_the_text_over_stdin_only(self):
+        with mock.patch.object(HELPER.subprocess, "run") as copy:
+            self.assertEqual(run(HELPER.cmd_copy_text, [], "pässword".encode()), {"ok": True, "copied": 9})
+        self.assertEqual(copy.call_args.args[0], ["wl-copy"])
+        self.assertEqual(copy.call_args.kwargs["input"], "pässword".encode())
+        with mock.patch.object(HELPER.subprocess, "run") as copy:
+            for argv, stdin in ((["text"], b"x"), ([], b"x" * (HELPER.COPY_TEXT_BYTES + 1))):
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_copy_text, argv, stdin)
+            copy.assert_not_called()
+
+    def test_stdin_operands_reach_the_handler_unchanged(self):
+        seen = []
+        def main(argv, stdin):
+            out = io.StringIO()
+            with mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin))), contextlib.redirect_stdout(out):
+                HELPER.main(argv)
+            return json.loads(out.getvalue().splitlines()[-1])
+        with mock.patch.dict(HELPER.COMMANDS, {"probe": (lambda argv: seen.append(argv) or HELPER.emit({}), True)}):
+            self.assertTrue(main(["--stdin-args", "probe"], b'["/home/me/pass word.txt", "x"]')["ok"])
+            for argv, stdin in ((["--stdin-args", "probe"], b""), (["--stdin-args", "probe"], b"{}"),
+                                (["--stdin-args", "probe"], b'["a", 1]'),
+                                (["--stdin-args", "probe"], b"[" + b'"x",' * 5000 + b'"x"]'),
+                                (["--stdin-args", "probe", "extra"], b'["a"]'),
+                                (["--stdin-args", "missing"], b'["a"]')):
+                self.assertFalse(main(argv, stdin)["ok"])
+        self.assertEqual(seen, [["/home/me/pass word.txt", "x"]])
+
+    def test_ai_takes_the_weather_location_from_stdin_only(self):
+        with self.assertRaises(HELPER.Denied):
+            run(HELPER.cmd_ai, ["codex", "", "", "true", "Tokyo", "true"], b'{"query": "weather"}')
+        for stdin in (b"weather today", b'{"query": ""}', b'{"query": "x", "weatherLocation": 5}',
+                      b'{"query": "x", "weatherLocation": "a\\nb"}', b'{"query": "x", "weatherLocation": " Tokyo"}'):
+            with self.assertRaises(HELPER.Denied):
+                run(HELPER.cmd_ai, ["codex", "", "", "true", "true"], stdin)
+
+    def test_ai_answers_never_fetch_gallery_images(self):
+        image = {"title": "Alpine", "description": "Calm", "credit": "Example",
+                 "imageUrl": "https://example.org/a.jpg", "sourceUrl": "https://example.org/license"}
+        answer = {"kind": "answer", "text": "Pictures.", "commands": [],
+                  "artifacts": [{"type": "gallery", "title": "Mountains", "note": "Example images.", "images": [image]}]}
+        def fake_run(command, size, deadline, prompt, **kwargs):
+            kwargs["on_line"](json.dumps({"type": "result", "structured_output": answer}).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=fake_run), \
+             mock.patch.object(HELPER, "local_gallery") as fetch:
+            reply = run(HELPER.cmd_ai, ["claude", "", "", "true"], b'{"query": "mountain wallpapers"}')
+        fetch.assert_not_called()
+        card = reply["result"]["artifacts"][0]
+        self.assertEqual(card["images"][0]["imageUrl"], "https://example.org/a.jpg")
+        self.assertEqual((card["images"][0]["id"], card["images"][0]["previewUrl"]), ("", ""))
+
+    def test_gallery_preview_fetches_only_the_urls_on_stdin(self):
+        def fake_gallery(card, deadline=None):
+            for image in card["images"]:
+                image.update({"id": "b" * 64, "previewUrl": "file:///cache/b.jpg", "error": ""})
+            return card
+        with mock.patch.object(HELPER, "local_gallery", side_effect=fake_gallery) as fetch:
+            reply = run(HELPER.cmd_gallery_preview, [], b'{"imageUrls": ["https://example.org/a.jpg"]}')
+        self.assertEqual(reply["images"], [{"id": "b" * 64, "previewUrl": "file:///cache/b.jpg", "error": ""}])
+        self.assertEqual(fetch.call_count, 1)
+        with mock.patch.object(HELPER, "local_gallery") as fetch:
+            for argv, stdin in ((["https://example.org/a.jpg"], b'{"imageUrls": ["https://example.org/a.jpg"]}'),
+                                ([], b'{"imageUrls": []}'), ([], b'{"imageUrls": [5]}'), ([], b"x"),
+                                ([], json.dumps({"imageUrls": ["https://example.org/a.jpg"] * 9}).encode()),
+                                ([], b'{"imageUrls": ["http://example.org/a.jpg"]}')):
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_gallery_preview, argv, stdin)
+            fetch.assert_not_called()
+
+    def test_chord_and_event_stamps_reject_a_trailing_newline(self):
+        with mock.patch.object(HELPER, "_hypr_dir") as writes:
+            with self.assertRaises(HELPER.Denied):
+                HELPER.cmd_write_binding(["SUPER + K\n"])
+        writes.assert_not_called()
+        with mock.patch.object(HELPER, "read_stdin") as body:
+            with self.assertRaises(HELPER.Denied):
+                HELPER.cmd_write_ics(["20261209T100000Z\n"])
+        body.assert_not_called()
+
+    def test_prefill_text_is_handed_over_in_a_private_file(self):
+        with tempfile.TemporaryDirectory() as runtime, mock.patch.dict(os.environ, XDG_RUNTIME_DIR=runtime):
+            os.chmod(runtime, 0o700)
+            reply = run(HELPER.cmd_write_prefill, [], b"export TOKEN=secret")
+            path = Path(reply["path"])
+            self.assertEqual(path.parent, Path(runtime, "omarchy-spotlight"))
+            self.assertNotIn("secret", path.name)
+            self.assertEqual(path.read_bytes(), b"export TOKEN=secret")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            script = ROOT / "bin" / "spotlight-prefill.bash"
+            shown = subprocess.run(["bash", "-c", 'source "$0" "$1" 2>/dev/null; printf %s "$SPOTLIGHT_PREFILL"',
+                                    str(script), str(path)], env=dict(os.environ, HOME=runtime),
+                                   capture_output=True, timeout=5)
+            self.assertTrue(shown.stdout.endswith(b"export TOKEN=secret"))
+            self.assertFalse(path.exists())
+            outside = Path(runtime, "elsewhere")
+            outside.write_text("not ours")
+            shown = subprocess.run(["bash", "-c", 'source "$0" "$1" 2>/dev/null; printf %s "$SPOTLIGHT_PREFILL"',
+                                    str(script), str(outside)], env=dict(os.environ, HOME=runtime),
+                                   capture_output=True, timeout=5)
+            self.assertNotIn(b"not ours", shown.stdout)
+            self.assertTrue(outside.exists())
+        with self.assertRaises(HELPER.Denied):
+            run(HELPER.cmd_write_prefill, ["export TOKEN=secret"], b"")
 
 
 @contextlib.contextmanager
@@ -3326,6 +3491,47 @@ class PreviewTests(unittest.TestCase):
         # Non-hidden files never needed the reveal in the first place.
         (self.home / "notes.txt").write_text("plain")
         self.assertEqual(self.call("preview-file", str(self.home / "notes.txt"))["kind"], "text")
+
+    def test_credential_looking_names_need_an_explicit_reveal(self):
+        documents = self.home / "Documents"
+        documents.mkdir()
+        for name in ("passwords.txt", "api-token.txt", "work.ovpn", "prod.tfvars", "kubeconfig",
+                     "zsh_history", "wallet.dat", "release.jks", "site.htpasswd"):
+            with self.subTest(name=name):
+                path = documents / name
+                path.write_text("secret")
+                locked = self.call("preview-file", str(path))
+                self.assertEqual(locked["kind"], "hidden")
+                self.assertNotIn("text", locked)
+                revealed = self.call("reveal-file", str(path), locked["revealIdentity"])
+                self.assertEqual(revealed.get("text"), "secret")
+        (documents / "notes.txt").write_text("plain")
+        self.assertEqual(self.call("preview-file", str(documents / "notes.txt"))["kind"], "text")
+
+    def test_hidden_folders_need_an_explicit_reveal_before_listing(self):
+        profile = self.home / ".mozilla" / "firefox"
+        profile.mkdir(parents=True)
+        (profile / "logins.json").write_text("{}")
+        locked = self.call("preview-file", str(profile))
+        self.assertEqual(locked["kind"], "hidden")
+        self.assertNotIn("entries", locked)
+        revealed = self.call("reveal-file", str(profile), locked["revealIdentity"])
+        self.assertEqual([entry["name"] for entry in revealed["entries"]], ["logins.json"])
+        # Browsing is the user's explicit step into the folder.
+        self.assertEqual(self.call("browse-directory", str(profile))["kind"], "dir")
+        (self.home / "Pictures").mkdir()
+        self.assertEqual(self.call("preview-file", str(self.home / "Pictures"))["kind"], "dir")
+
+    def test_browsing_skips_the_reveal_only_for_folders(self):
+        documents, hidden = self.home / "Documents", self.home / ".hid"
+        documents.mkdir()
+        hidden.mkdir()
+        for path in (documents / "api-token.txt", hidden / "a.txt"):
+            with self.subTest(path=path.name):
+                path.write_text("secret")
+                reply = self.call("browse-directory", str(path))
+                self.assertEqual(reply["kind"], "hidden")
+                self.assertNotIn("text", reply)
 
     def test_hidden_reveal_rejects_an_identity_from_a_different_path_or_version(self):
         path = self.home / ".notes"
