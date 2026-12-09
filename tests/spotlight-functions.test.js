@@ -125,12 +125,19 @@ test("numeric settings are clamped, and a non-number keeps the default", () => {
   assert.deepEqual(plain(numbers(root.settings)), [20, 8, 4, 50, 50, 0.6])
 })
 
-test("a page jump never rests the cursor on a row Enter ignores", {
-  todo: "selectPage falls back to the first or last row even when that row is a noop"
-}, () => {
+test("a page jump never rests the cursor on a row Enter ignores", () => {
   const root = load({ resultList: { height: 120, positionViewAtIndex() {} }, pointerGate: { reset() {} }, ListView: {} },
     { rowHeight: 10, selectedIndex: 2, rows: [{ kind: "noop", key: "tldr.head" }, { kind: "copy", key: "tldr.ex:0" },
       { kind: "copy", key: "tldr.ex:1" }] })
   root.selectPage(-1)
   assert.equal(root.selectedIndex, 1)
+  root.rows = [{ kind: "copy", key: "a" }, { kind: "copy", key: "b" }, { kind: "noop", key: "more" }]
+  root.selectedIndex = 0
+  root.selectPage(1)
+  assert.equal(root.selectedIndex, 1)
+  root.rows = [{ kind: "copy", key: "a" }, { kind: "copy", key: "b" }, { kind: "noop", key: "hint" },
+    { kind: "copy", key: "c" }]
+  root.selectedIndex = 0
+  root.selectPage(1)
+  assert.equal(root.selectedIndex, 3)
 })
