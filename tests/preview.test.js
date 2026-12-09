@@ -162,3 +162,17 @@ test("byte sizes read naturally", () => {
   assert.equal(Preview.humanBytes(250 * 1024 * 1024), "250 MB")
   assert.equal(Preview.humanBytes(-1), "")
 })
+
+test("apps show their icon, comment and launch facts", () => {
+  const app = Preview.build({ key: "app:firefox", kind: "app", title: "Firefox",
+    payload: { icon: "firefox", comment: "Browse the web", categories: ["Network", "WebBrowser", "GTK", "X"],
+      exec: "firefox %u", appId: "firefox.desktop" } }, ctx, null)
+  assert.deepEqual(types(app), ["image", "hero", "text", "fields"])
+  assert.deepEqual(block(app, "image"), { type: "image", source: "firefox", icon: true })
+  assert.deepEqual(block(app, "hero"), { type: "hero", text: "Firefox", mono: false })
+  assert.deepEqual(block(app, "fields").items, [
+    { label: "Category", value: "Network, WebBrowser, GTK", mono: false },
+    { label: "Runs", value: "firefox %u", mono: true },
+    { label: "Desktop ID", value: "firefox.desktop", mono: true }])
+  assert.deepEqual(types(Preview.build({ key: "app:bare", kind: "app", title: "Bare" }, ctx, null)), ["hero"])
+})
