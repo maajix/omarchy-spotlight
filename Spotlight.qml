@@ -80,13 +80,17 @@ Item {
     proc.run(root.helperArgv(["--stdin-args", args[0]]), args.slice(1))
   }
 
-  function copyText(text) {
-    var proc = copyProcessComponent.createObject(root)
+  function startWithStdin(component, text) {
+    var proc = component.createObject(root)
     if (!proc) return
     proc.stdinEnabled = true
     proc.running = true
     proc.write(String(text))
     proc.stdinEnabled = false
+  }
+
+  function copyText(text) {
+    root.startWithStdin(copyProcessComponent, text)
   }
 
   Component {
@@ -101,12 +105,7 @@ Item {
   // The terminal keeps its argv for its lifetime, so the command reaches
   // spotlight-prefill.bash through a private file the helper writes.
   function openPrefilledTerminal(text) {
-    var proc = prefillProcessComponent.createObject(root)
-    if (!proc) return
-    proc.stdinEnabled = true
-    proc.running = true
-    proc.write(String(text))
-    proc.stdinEnabled = false
+    root.startWithStdin(prefillProcessComponent, text)
   }
 
   Component {
