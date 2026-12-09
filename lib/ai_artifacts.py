@@ -273,6 +273,7 @@ def gallery(item):
 
 def map_artifact(item):
     if (not isinstance(item.get("title"), str) or not item["title"].strip()
+            or any(unsafe(char) for char in item["title"])
             or not all(isinstance(item.get(key), (int, float)) and not isinstance(item.get(key), bool)
                        and math.isfinite(item[key]) for key in ("latitude", "longitude"))
             or not -85 <= item["latitude"] <= 85 or not -180 <= item["longitude"] <= 180

@@ -262,9 +262,7 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             HELPER.ARTIFACT_VALIDATORS["weather"](card)
 
-    @unittest.expectedFailure
     def test_map_title_rejects_hidden_controls(self):
-        # Known bug: the map title skips the same unsafe() guard.
         with self.assertRaises(ValueError):
             HELPER.ARTIFACT_VALIDATORS["map"]({"title": "Berlin\x1b", "latitude": 52.52,
                                                "longitude": 13.405, "zoom": 12})
