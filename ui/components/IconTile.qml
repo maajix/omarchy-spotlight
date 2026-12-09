@@ -1,8 +1,6 @@
 import QtQuick
 import qs.Commons
 
-// Rounded accent tile holding one glyph. The badge in front of a feature or a
-// settings row.
 Rectangle {
   id: tile
 

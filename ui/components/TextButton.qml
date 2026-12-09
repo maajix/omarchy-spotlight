@@ -1,7 +1,6 @@
 import QtQuick
 import qs.Commons
 
-// Plain text that behaves like a link: the quiet action beside a primary one.
 Text {
   id: tb
 

@@ -4,9 +4,8 @@ import qs.Commons
 import qs.Commons as Commons
 import "../../lib/Currency.js" as Currency
 
-// Default-currency input shared by the tour and the settings panel. An
-// unfinished code is never reported: only what Currency accepts, or blank,
-// reaches picked(), so a half-typed "US" leaves the stored value alone.
+// Only what Currency accepts, or blank, reaches picked(), so a half-typed "US"
+// leaves the stored value alone.
 TextField {
   id: field
 

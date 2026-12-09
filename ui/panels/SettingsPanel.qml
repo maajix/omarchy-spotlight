@@ -10,7 +10,6 @@ import "../../lib/Web.js" as Web
 FocusScope {
   id: panel
 
-  // in
   property color foreground: Commons.Color.foreground
   property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
@@ -28,17 +27,14 @@ FocusScope {
   property string currentBinding: ""
   property real availableHeight: Style.space(720)
 
-  // owned
   // Spotlight.qml normalizes settings; queued patches only hold values these
   // controls or the tour produced.
   readonly property var draft: Object.assign({}, panel.settings, panel.pendingSettings)
-  // Reset requires two presses.
   property bool resetArmed: false
   // Set by Spotlight.qml once the helper confirms the reset.
   property bool resetDone: false
   property string activeTab: "general"
 
-  // out
   signal changed(var patch)
   signal action(string name)
   signal closed()
@@ -126,7 +122,6 @@ FocusScope {
     }
   }
 
-  // ------------------------------------------------------------- pieces
   component GroupLabel: Text {
     Layout.fillWidth: true
     Layout.topMargin: Style.space(6)
@@ -136,7 +131,6 @@ FocusScope {
     font.bold: true
   }
 
-  // ------------------------------------------------------------- surface
   width: Math.min(Style.space(620), (parent ? parent.width : Style.space(800)) - Style.space(48))
   height: panel.availableHeight
 

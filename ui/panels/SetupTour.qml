@@ -7,9 +7,8 @@ import "../../lib/Chord.js" as Chord
 import "../../lib/Web.js" as Web
 import "../../lib/Currency.js" as Currency
 
-// First-run tour, and the standalone shortcut chooser (singleStep). Pure UI:
-// Spotlight.qml owns every read and write and feeds the results back through
-// the properties below, so nothing here can touch a file.
+// Pure UI: Spotlight.qml owns every read and write and feeds the results back
+// through the properties below, so nothing here can touch a file.
 //
 // Chrome follows the Spotlight card (fixed radii, hairline outlines from the
 // foreground at low alpha), not the shell kit: the kit paints square,
@@ -17,7 +16,6 @@ import "../../lib/Currency.js" as Currency
 FocusScope {
   id: tour
 
-  // in
   property color foreground: Commons.Color.foreground
   property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
@@ -34,7 +32,6 @@ FocusScope {
   property var aiModels: ({ claude: [], codex: [] })
   property string bindingState: ""   // "" | busy | ok | reverted | error | reloadError
 
-  // owned
   property int step: 0
   property bool singleStep: false
   // True from start() until finished(). Spotlight resumes an unfinished tour
@@ -43,7 +40,6 @@ FocusScope {
   property var draft: ({})
   property string selected: ""
 
-  // out
   signal bindingRequested(string chord)
   signal revertRequested()
   signal finished(var patch)        // {} = persist nothing
@@ -80,9 +76,6 @@ FocusScope {
       : bindingState === "reloadError" ? "Shortcut saved, but Hyprland could not reload it."
       : bindingState === "error" ? "Could not write the shortcut. Edit ~/.config/hypr/bindings.lua by hand." : ""
 
-  // palette
-  // The shared pieces (SettingRow, ChoiceMenu, Pill, ...) read their colours
-  // from this one object, and so does the tour's own chrome.
   readonly property SpotlightPalette chrome: SpotlightPalette {
     foreground: tour.foreground
     accent: tour.accent
@@ -165,7 +158,6 @@ FocusScope {
     else if (event.key === Qt.Key_Left) { back(); event.accepted = true }
   }
 
-  // ------------------------------------------------------------- pieces
   component Feature: RowLayout {
     id: feat
     property string glyph: ""
@@ -200,8 +192,6 @@ FocusScope {
     }
   }
 
-
-  // ------------------------------------------------------------- surface
   width: Math.min(Style.space(580), (parent ? parent.width : Style.space(800)) - Style.space(48))
   height: column.implicitHeight + Style.space(48)
 
@@ -240,7 +230,6 @@ FocusScope {
     anchors.margins: Style.space(24)
     spacing: Style.space(18)
 
-    // Top bar: progress dots centered, Skip at the right.
     RowLayout {
       Layout.fillWidth: true
       visible: !tour.singleStep
@@ -280,7 +269,6 @@ FocusScope {
       }
     }
 
-    // Header
     ColumnLayout {
       Layout.fillWidth: true
       spacing: Style.space(6)
@@ -317,12 +305,12 @@ FocusScope {
       }
     }
 
+    // Children are in step order: currentIndex follows tour.step.
     StackLayout {
       Layout.fillWidth: true
       Layout.preferredHeight: children[currentIndex] ? children[currentIndex].implicitHeight : 0
       currentIndex: tour.step
 
-      // ------------------------------------------------------- 1 welcome
       ColumnLayout {
         spacing: Style.space(14)
 
@@ -345,7 +333,6 @@ FocusScope {
         }
       }
 
-      // ------------------------------------------------------- 2 shortcut
       ColumnLayout {
         spacing: Style.space(14)
 
@@ -504,7 +491,6 @@ FocusScope {
         }
       }
 
-      // ------------------------------------------------------- 3 sources
       ColumnLayout {
         spacing: Style.space(10)
 
@@ -608,7 +594,6 @@ FocusScope {
         }
       }
 
-      // ------------------------------------------------------- 4 AI
       AiSettings {
         spacing: Style.space(14)
         chrome: tour.chrome
@@ -618,7 +603,6 @@ FocusScope {
         onChanged: function(patch) { tour.draft = Object.assign({}, tour.draft, patch) }
       }
 
-      // ------------------------------------------------------- 5 done
       ColumnLayout {
         spacing: Style.space(14)
 
@@ -649,7 +633,6 @@ FocusScope {
           Repeater {
             model: tour.examples
 
-            // Two cells per example: the query as a keycap, then what it does.
             Item {
               required property var modelData
               implicitWidth: cell.implicitWidth
@@ -677,7 +660,6 @@ FocusScope {
       }
     }
 
-    // Footer
     RowLayout {
       Layout.fillWidth: true
       Layout.topMargin: Style.space(4)
