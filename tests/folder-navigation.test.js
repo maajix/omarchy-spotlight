@@ -253,3 +253,29 @@ test("paste goes through the bounded reader before any other key handling", () =
   assert.equal(key("V", 0, "v").accepted, false)
   assert.equal(pasted.length, 0)
 })
+
+// On a folder row, Shift+Enter opens the folder that contains it, not the
+// folder itself, so "Open folder" would read as a second "Open".
+test("Shift+Enter on a folder names the parent it opens, on every file row source", () => {
+  const root = navigation()
+  for (const name of ["fileResultRows", "learnedFileRows"]) {
+    const match = source.match(new RegExp("  function " + name + "\\(([^)]*)\\) \\{([\\s\\S]*?)\\n  \\}"))
+    assert.ok(match, name)
+    root[name] = new Function("root", "return function(" + match[1] + ") {" + match[2] + "}")(root)
+  }
+  const folder = { path: "/home/user/Downloads", name: "Downloads", dir: "/home/user", isDir: true }
+  const file = { path: "/home/user/notes.md", name: "notes.md", dir: "/home/user", isDir: false }
+  Object.assign(root, {
+    fileFor: "d", fileRows: [folder, file], maxFileRows: 10,
+    fileSearchTarget: () => ({ implicit: false, pattern: "d" }),
+    usage: { items: { "file:1": { meta: folder }, "file:2": { meta: file } } }
+  })
+  const proc = { path: "/home/user" }
+  root.folderProcess = proc
+  root.loadFolder(JSON.stringify({ kind: "dir", entries: [folder, file] }), proc)
+  const labels = rows => rows.map(row => [row.accessory, row.secondaryLabel])
+  const expected = [["Folder", "Open parent folder"], ["File", "Open folder"]]
+  assert.deepEqual(labels(root.fileResultRows("d")), expected)
+  assert.deepEqual(labels(root.learnedFileRows()), expected)
+  assert.deepEqual(labels(root.folderRows), expected)
+})

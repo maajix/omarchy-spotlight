@@ -210,7 +210,7 @@ Item {
         next.push(root.row({ key: "file:" + e.path, kind: "file", title: e.name,
           subtitle: proc.path, section: proc.path, resultType: "file",
           accessory: e.isDir ? "Folder" : "File", icon: e.isDir ? "󰉋" : "󰈔",
-          primaryLabel: "Open", secondaryLabel: "Open folder",
+          primaryLabel: "Open", secondaryLabel: e.isDir ? "Open parent folder" : "Open folder",
           payload: { path: e.path, dir: proc.path } }))
       }
       if (reply.more) next.push(root.row({ kind: "noop", title: "Showing the first " + entries.length + " entries", section: proc.path }))
@@ -1537,7 +1537,7 @@ Item {
         accessory: f.isDir ? "Folder" : "File",
         icon: f.isDir ? "󰉋" : "󰈔",
         primaryLabel: "Open",
-        secondaryLabel: "Open folder",
+        secondaryLabel: f.isDir ? "Open parent folder" : "Open folder",
         matchText: target.pattern,
         resultType: "file",
         stableId: f.id ? "file:" + f.id : "",
@@ -1562,7 +1562,7 @@ Item {
         title: f.name, subtitle: f.dir,
         accessory: f.isDir ? "Folder" : "File",
         icon: f.isDir ? "󰉋" : "󰈔",
-        primaryLabel: "Open", secondaryLabel: "Open folder",
+        primaryLabel: "Open", secondaryLabel: f.isDir ? "Open parent folder" : "Open folder",
         resultType: "file", stableId: ids[i], textMatch: 0,
         learningMeta: f, payload: { path: f.path, dir: f.dir }
       }))
