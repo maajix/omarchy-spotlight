@@ -126,7 +126,8 @@ test("numeric settings are clamped, and a non-number keeps the default", () => {
 })
 
 test("a page jump never rests the cursor on a row Enter ignores", () => {
-  const root = load({ resultList: { height: 120, positionViewAtIndex() {} }, pointerGate: { reset() {} }, ListView: {} },
+  const resultList = { height: 120, positionViewAtIndex() {} }
+  const root = load({ resultList, pointerGate: { reset() {} }, ListView: {} },
     { rowHeight: 10, selectedIndex: 2, rows: [{ kind: "noop", key: "tldr.head" }, { kind: "copy", key: "tldr.ex:0" },
       { kind: "copy", key: "tldr.ex:1" }] })
   root.selectPage(-1)
@@ -135,8 +136,9 @@ test("a page jump never rests the cursor on a row Enter ignores", () => {
   root.selectedIndex = 0
   root.selectPage(1)
   assert.equal(root.selectedIndex, 1)
+  resultList.height = 20
   root.rows = [{ kind: "copy", key: "a" }, { kind: "copy", key: "b" }, { kind: "noop", key: "hint" },
-    { kind: "copy", key: "c" }]
+    { kind: "copy", key: "c" }, { kind: "copy", key: "d" }]
   root.selectedIndex = 0
   root.selectPage(1)
   assert.equal(root.selectedIndex, 3)
