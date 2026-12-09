@@ -285,18 +285,18 @@ def map_artifact(item):
 
 def weather(item):
     variant = item.get("variant")
-    location, source = item.get("location"), item.get("sourceUrl")
+    location, source_url = item.get("location"), item.get("sourceUrl")
     days = item.get("days")
     if (variant not in ("current", "rain", "forecast")
             or not isinstance(location, str) or not 1 <= len(location.strip()) <= 120
-            or not isinstance(source, str) or not 1 <= len(source) <= 2048
-            or any(char.isspace() for char in source)
+            or not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048
+            or any(char.isspace() for char in source_url)
             or not isinstance(days, list) or not 1 <= len(days) <= 7
             or (variant == "current" and len(days) != 1)
             or (variant == "rain" and len(days) != 2)):
         raise ValueError("AI returned invalid weather data")
     try:
-        url = urlsplit(source)
+        url = urlsplit(source_url)
         if url.scheme != "https" or not url.hostname or url.username or url.password:
             raise ValueError("invalid source")
     except ValueError:
@@ -340,7 +340,7 @@ def weather(item):
         if not clean_days:
             raise ValueError("AI returned incomplete weather data")
     return {"type": "weather", "variant": variant, "location": location.strip(),
-            "sourceUrl": source, "retrievedAt": retrieved_at(True),
+            "sourceUrl": source_url, "retrievedAt": retrieved_at(True),
             "days": clean_days}
 
 
