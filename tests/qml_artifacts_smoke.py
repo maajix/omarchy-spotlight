@@ -1,7 +1,3 @@
-"""Compile and lay out all fixture cards using the installed Quickshell runtime.
-
-Run: python3 tests/qml_artifacts_smoke.py
-"""
 import base64
 import json
 import os

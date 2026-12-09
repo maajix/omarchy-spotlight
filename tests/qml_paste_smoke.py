@@ -1,7 +1,4 @@
-"""Paste into Spotlight's fields goes through the bounded helper read.
-
-Run: python3 tests/qml_paste_smoke.py
-"""
+"""Paste into Spotlight's fields goes through the bounded helper read."""
 import json
 import os
 from pathlib import Path
