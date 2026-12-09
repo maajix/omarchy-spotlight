@@ -479,6 +479,12 @@ def lock_at(dirfd, name, blocking=True):
     return fd
 
 
+def _write_all(fd, payload):
+    view = memoryview(payload)
+    while view:
+        view = view[os.write(fd, view):]
+
+
 def write_atomic(dirfd, name, payload, mode=0o600):
     tmp = ".%s.tmp.%d" % (name, os.getpid())
     try:
@@ -488,9 +494,7 @@ def write_atomic(dirfd, name, payload, mode=0o600):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600, dir_fd=dirfd)
     try:
-        view = memoryview(payload)
-        while view:
-            view = view[os.write(fd, view):]
+        _write_all(fd, payload)
         os.fchmod(fd, mode)
         os.fsync(fd)
     finally:
@@ -515,9 +519,7 @@ def write_new(dirfd, name, payload):
         read_file(dirfd, name, SETTINGS_BYTES)
         return False
     try:
-        view = memoryview(payload)
-        while view:
-            view = view[os.write(fd, view):]
+        _write_all(fd, payload)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -3014,9 +3016,7 @@ def cmd_write_ics(argv):
             except FileExistsError:
                 continue
             try:
-                view = memoryview(body)
-                while view:
-                    view = view[os.write(out, view):]
+                _write_all(out, body)
                 os.fsync(out)
             finally:
                 os.close(out)
