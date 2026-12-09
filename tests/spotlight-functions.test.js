@@ -125,12 +125,48 @@ test("numeric settings are clamped, and a non-number keeps the default", () => {
   assert.deepEqual(plain(numbers(root.settings)), [20, 8, 4, 50, 50, 0.6])
 })
 
-test("a page jump never rests the cursor on a row Enter ignores", {
-  todo: "selectPage falls back to the first or last row even when that row is a noop"
-}, () => {
-  const root = load({ resultList: { height: 120, positionViewAtIndex() {} }, pointerGate: { reset() {} }, ListView: {} },
+test("a page jump never rests the cursor on a row Enter ignores", () => {
+  const resultList = { height: 120, positionViewAtIndex() {} }
+  const root = load({ resultList, pointerGate: { reset() {} }, ListView: {} },
     { rowHeight: 10, selectedIndex: 2, rows: [{ kind: "noop", key: "tldr.head" }, { kind: "copy", key: "tldr.ex:0" },
       { kind: "copy", key: "tldr.ex:1" }] })
   root.selectPage(-1)
   assert.equal(root.selectedIndex, 1)
+  root.rows = [{ kind: "copy", key: "a" }, { kind: "copy", key: "b" }, { kind: "noop", key: "more" }]
+  root.selectedIndex = 0
+  root.selectPage(1)
+  assert.equal(root.selectedIndex, 1)
+  resultList.height = 20
+  root.rows = [{ kind: "copy", key: "a" }, { kind: "copy", key: "b" }, { kind: "noop", key: "hint" },
+    { kind: "copy", key: "c" }, { kind: "copy", key: "d" }]
+  root.selectedIndex = 0
+  root.selectPage(1)
+  assert.equal(root.selectedIndex, 3)
+})
+
+// Static, because the teardown block is not a function the loader can extract.
+test("unloading stops every process the card declares", () => {
+  const declared = Array.from(source.matchAll(/^  (?:Helper)?Process \{(?: id: (\w+) \}|\n    id: (\w+)\n)/gm),
+    match => match[1] || match[2])
+  const teardown = source.match(/^  Component\.onDestruction: \{\n([\s\S]*?)^  \}/m)[1]
+  const bodies = [teardown].concat(Array.from(teardown.matchAll(/root\.(\w+)\(\)/g), ([, name]) =>
+    source.match(new RegExp("^  function " + name + "\\(\\) \\{\\n([\\s\\S]*?)^  \\}", "m"))[1]))
+  const stopped = new Set(Array.from(bodies.join("\n").matchAll(/^ *(\w+)\.running = false$/gm), match => match[1]))
+  assert.ok(declared.includes("jamProc") && declared.includes("settingsWriteProc"), declared.join())
+  assert.deepEqual(declared.filter(id => !stopped.has(id)), [])
+})
+
+// Every unfiltered query goes through intentRows, so Calc's own gate is all
+// that keeps a URL or a path containing "//" from becoming a calculator row.
+test("a doubled slash makes a calculator row only for arithmetic", () => {
+  const Calc = vm.createContext({})
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "lib", "Calc.js"), "utf8"), Calc)
+  const root = load({ Calc, Fuzzy, Units: { convert: () => null }, Web: { detectUrl: () => "" },
+    NaturalTime: { parseReminder: () => null, parseEvent: () => null } },
+  { row: spec => spec, currencyQuery: () => null })
+  const calcTitles = (q, filter) => plain(root.intentRows(q, filter).filter(row => row.key === "calc").map(row => row.title))
+  assert.deepEqual(calcTitles("8//2", ""), ["4"])
+  assert.deepEqual(calcTitles("8//2", "calc"), ["4"])
+  for (const q of ["https://x", "a//b", "//", "https://example.com//2", "file:///tmp/2", "//server/share2", "C://2025"])
+    assert.deepEqual(calcTitles(q, ""), [], q)
 })

@@ -16,6 +16,15 @@ test("grouping commas do not swallow function arguments", () => {
   ]) assert.equal(Calc.evaluate(query).value, expected, query)
 })
 
+test("a doubled slash is read as division, like a doubled star is read as a power", () => {
+  for (const query of ["8//2", "8 // 2", "=8//2"]) {
+    const result = Calc.evaluate(query)
+    assert.equal(result && result.value, 4, query)
+    assert.equal(result.text, "4", query)
+  }
+  for (const query of ["8///2", "//2", "8//"]) assert.equal(Calc.evaluate(query), null, query)
+})
+
 test("small nonzero conversions remain nonzero when displayed and copied", () => {
   for (const query of ["1 byte to GB", "1 nm to m", "-1 nm to m"]) {
     const result = Units.convert(query)

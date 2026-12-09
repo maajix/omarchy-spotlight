@@ -771,10 +771,9 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(settings["learningEnabled"])
         self.assertEqual(settings["searchEngine"], "g")
 
-    @unittest.expectedFailure
     def test_search_engine_rejects_a_trailing_newline(self):
-        # Known bug: re.match with "$" lets one trailing newline through, and
-        # cmd_suggest then denies the stored engine instead of using the default.
+        # re.match with "$" lets one trailing newline through, and cmd_suggest
+        # then denies the stored engine instead of using the default.
         self.assertEqual(HELPER.normalize_settings({"searchEngine": "ddg\n"})["searchEngine"], "g")
 
     def test_file_reader_rejects_symlinks_and_oversized_files(self):
@@ -1054,15 +1053,13 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("bang.gh", usage["items"])
         self.assertEqual(usage["contexts"], {})
 
-    @unittest.expectedFailure
     def test_usage_item_ids_reject_a_trailing_newline(self):
-        # Known bug: USAGE_ID_RE ends in "$" and is used with match().
+        # A "$" anchor still lets one trailing newline through.
         usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox\n": {"count": 1, "last": 10}}})
         self.assertEqual(usage["items"], {})
 
-    @unittest.expectedFailure
     def test_usage_context_keys_reject_a_trailing_newline(self):
-        # Known bug: USAGE_CONTEXT_RE ends in "$" and is used with match().
+        # A "$" anchor still lets one trailing newline through.
         usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox": {"count": 1, "last": 10}},
                                         "contexts": {"query:ab\n": {"app:firefox": {"count": 1, "last": 10}}}})
         self.assertEqual(usage["contexts"], {})

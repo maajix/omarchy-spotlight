@@ -1849,10 +1849,17 @@ Item {
     var count = root.rows.length
     if (count === 0) return
     var visible = Math.max(1, Math.floor(resultList.height / root.rowHeight))
-    var index = Math.max(0, Math.min(count - 1, root.selectedIndex + delta * visible))
-    while (index >= 0 && index < count && root.rows[index] && root.rows[index].kind === "noop")
-      index += delta > 0 ? 1 : -1
-    if (index < 0 || index >= count) index = delta > 0 ? count - 1 : 0
+    var target = Math.max(0, Math.min(count - 1, root.selectedIndex + delta * visible))
+    function nearest(step) {
+      for (var i = target; i >= 0 && i < count; i += step)
+        if (!root.rows[i] || root.rows[i].kind !== "noop") return i
+      return -1
+    }
+    // A hint at either end of the list (tldr's header) would otherwise end
+    // a jump on a row Enter ignores, so the search turns around instead.
+    var index = nearest(delta > 0 ? 1 : -1)
+    if (index < 0) index = nearest(delta > 0 ? -1 : 1)
+    if (index < 0) index = target
     root.selectedIndex = index
     root.pinnedKey = root.selectedRowKey()
     root.cursorActive = true
@@ -2981,8 +2988,10 @@ Item {
   Component.onDestruction: {
     root.stopAi()
     root.stopQueryWork()
+    jamProc.running = false
     clipCopyProc.running = false
     remindersProc.running = false
+    toggleStatesProc.running = false
     settingsProc.running = false
     hidesProc.running = false
     menuCommandsProc.running = false

@@ -75,10 +75,10 @@ USAGE_CONTEXT_HIT_KEEP = 8
 USAGE_JSON_BUDGET_BYTES = 200000
 USAGE_ID_CHARS = 512
 USAGE_CONTEXT_CHARS = 256
-USAGE_ID_RE = re.compile(r"^(?:(?:app|window|action):[^\x00-\x1f]{1,505}|file:[0-9a-f]{64})$")
+USAGE_ID_RE = re.compile(r"(?:app|window|action):[^\x00-\x1f]{1,505}|file:[0-9a-f]{64}")
 USAGE_CONTEXT_RE = re.compile(
-    r"^(?:query:|filter:(?:app|window|file|action|clipboard|web|calc|unit|reminder|calendar):)"
-    r"[^\x00-\x1f]{2,220}$"
+    r"(?:query:|filter:(?:app|window|file|action|clipboard|web|calc|unit|reminder|calendar):)"
+    r"[^\x00-\x1f]{2,220}"
 )
 
 CLIP_ENTRIES = 200
@@ -776,7 +776,7 @@ def normalize_settings(parsed):
     if type(opacity) in (int, float) and -math.inf < opacity < math.inf:
         out["cardOpacity"] = max(0.0, min(1.0, opacity))
     engine = parsed.get("searchEngine")
-    if isinstance(engine, str) and re.match(r"^[A-Za-z]{1,8}$", engine):
+    if isinstance(engine, str) and re.fullmatch(r"[A-Za-z]{1,8}", engine):
         out["searchEngine"] = engine.lower()
     currency = parsed.get("defaultCurrency")
     if isinstance(currency, str) and re.fullmatch(r"[A-Za-z]{3}", currency.strip()):
@@ -802,7 +802,7 @@ def normalize_usage(parsed):
                 key = "action:" + key[4:]
             elif not isinstance(key, str) or not key.startswith("app:"):
                 continue
-        if not isinstance(key, str) or len(key) > USAGE_ID_CHARS or not USAGE_ID_RE.match(key):
+        if not isinstance(key, str) or len(key) > USAGE_ID_CHARS or not USAGE_ID_RE.fullmatch(key):
             continue
         if not isinstance(value, dict):
             continue
@@ -843,7 +843,7 @@ def normalize_usage(parsed):
     if isinstance(raw_contexts, dict):
         for context_key, raw_hits in list(raw_contexts.items())[:USAGE_CONTEXT_KEEP * 4]:
             if (not isinstance(context_key, str) or len(context_key) > USAGE_CONTEXT_CHARS
-                    or not USAGE_CONTEXT_RE.match(context_key) or not isinstance(raw_hits, dict)):
+                    or not USAGE_CONTEXT_RE.fullmatch(context_key) or not isinstance(raw_hits, dict)):
                 continue
             hits = []
             for item_id, value in list(raw_hits.items())[:USAGE_CONTEXT_HIT_KEEP * 4]:

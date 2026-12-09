@@ -273,6 +273,7 @@ def gallery(item):
 
 def map_artifact(item):
     if (not isinstance(item.get("title"), str) or not item["title"].strip()
+            or any(unsafe(char) for char in item["title"])
             or not all(isinstance(item.get(key), (int, float)) and not isinstance(item.get(key), bool)
                        and math.isfinite(item[key]) for key in ("latitude", "longitude"))
             or not -85 <= item["latitude"] <= 85 or not -180 <= item["longitude"] <= 180
@@ -289,8 +290,9 @@ def weather(item):
     days = item.get("days")
     if (variant not in ("current", "rain", "forecast")
             or not isinstance(location, str) or not 1 <= len(location.strip()) <= 120
+            or any(unsafe(char) for char in location)
             or not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048
-            or any(char.isspace() for char in source_url)
+            or any(char.isspace() or unsafe(char) for char in source_url)
             or not isinstance(days, list) or not 1 <= len(days) <= 7
             or (variant == "current" and len(days) != 1)
             or (variant == "rain" and len(days) != 2)):
@@ -307,7 +309,8 @@ def weather(item):
             raise ValueError("AI returned invalid weather data")
         day_date, summary = day.get("date"), day.get("summary")
         if (not isinstance(day_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_date)
-                or not isinstance(summary, str) or not 1 <= len(summary.strip()) <= 100):
+                or not isinstance(summary, str) or not 1 <= len(summary.strip()) <= 100
+                or any(unsafe(char) for char in summary)):
             raise ValueError("AI returned invalid weather data")
         try:
             date.fromisoformat(day_date)
