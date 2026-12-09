@@ -41,6 +41,10 @@ def number(value):
     return value
 
 
+def retrieved_at(sourced):
+    return datetime.now(timezone.utc).isoformat(timespec="minutes") if sourced else ""
+
+
 def source(value):
     if value == "":
         return ""
@@ -73,7 +77,7 @@ def chart(item):
     return {"type": "chart", "title": text(item.get("title")), "variant": variant,
             "labels": [text(label, 48) for label in labels], "series": clean, "unit": unit,
             "note": text(item.get("note"), 240), "sourceUrl": url,
-            "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes") if url else ""}
+            "retrievedAt": retrieved_at(url)}
 
 
 def comparison(item):
@@ -105,8 +109,7 @@ def comparison(item):
         raise ValueError("multiple comparison recommendations")
     return {"type": "comparison", "title": text(item.get("title")),
             "note": text(item.get("note"), 240), "options": clean,
-            "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes")
-            if any(option["sourceUrl"] for option in clean) else ""}
+            "retrievedAt": retrieved_at(any(option["sourceUrl"] for option in clean))}
 
 
 def timeline(item):
@@ -121,8 +124,7 @@ def timeline(item):
                       "description": text(entry.get("description"), 240), "status": entry["status"],
                       "sourceUrl": source(entry.get("sourceUrl"))})
     return {"type": "timeline", "title": text(item.get("title")), "note": text(item.get("note"), 240),
-            "entries": clean, "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes")
-            if any(entry["sourceUrl"] for entry in clean) else ""}
+            "entries": clean, "retrievedAt": retrieved_at(any(entry["sourceUrl"] for entry in clean))}
 
 
 def diagram(item):
@@ -157,7 +159,7 @@ def diagram(item):
     url = source(item.get("sourceUrl"))
     return {"type": "diagram", "title": text(item.get("title")), "note": text(item.get("note"), 240),
             "nodes": clean_nodes, "edges": clean_edges, "sourceUrl": url,
-            "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes") if url else ""}
+            "retrievedAt": retrieved_at(url)}
 
 
 def checklist(item):
@@ -176,7 +178,7 @@ def checklist(item):
     url = source(item.get("sourceUrl"))
     return {"type": "checklist", "id": hashlib.sha256(identity).hexdigest()[:32],
             "title": title, "note": text(item.get("note"), 240), "items": clean, "sourceUrl": url,
-            "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes") if url else ""}
+            "retrievedAt": retrieved_at(url)}
 
 
 def dashboard(item):
@@ -205,8 +207,7 @@ def places(item):
         place["mapUrl"] = "https://www.openstreetmap.org/search?query=" + quote(place["name"] + " " + place["address"], safe="")
         clean.append(place)
     return {"type": "places", "title": text(item.get("title")), "note": text(item.get("note"), 240),
-            "places": clean, "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes")
-            if any(place["sourceUrl"] for place in clean) else ""}
+            "places": clean, "retrievedAt": retrieved_at(any(place["sourceUrl"] for place in clean))}
 
 
 def diff(item):
@@ -284,18 +285,18 @@ def map_artifact(item):
 
 def weather(item):
     variant = item.get("variant")
-    location, source = item.get("location"), item.get("sourceUrl")
+    location, source_url = item.get("location"), item.get("sourceUrl")
     days = item.get("days")
     if (variant not in ("current", "rain", "forecast")
             or not isinstance(location, str) or not 1 <= len(location.strip()) <= 120
-            or not isinstance(source, str) or not 1 <= len(source) <= 2048
-            or any(char.isspace() for char in source)
+            or not isinstance(source_url, str) or not 1 <= len(source_url) <= 2048
+            or any(char.isspace() for char in source_url)
             or not isinstance(days, list) or not 1 <= len(days) <= 7
             or (variant == "current" and len(days) != 1)
             or (variant == "rain" and len(days) != 2)):
         raise ValueError("AI returned invalid weather data")
     try:
-        url = urlsplit(source)
+        url = urlsplit(source_url)
         if url.scheme != "https" or not url.hostname or url.username or url.password:
             raise ValueError("invalid source")
     except ValueError:
@@ -339,7 +340,7 @@ def weather(item):
         if not clean_days:
             raise ValueError("AI returned incomplete weather data")
     return {"type": "weather", "variant": variant, "location": location.strip(),
-            "sourceUrl": source, "retrievedAt": datetime.now(timezone.utc).isoformat(timespec="minutes"),
+            "sourceUrl": source_url, "retrievedAt": retrieved_at(source_url),
             "days": clean_days}
 
 

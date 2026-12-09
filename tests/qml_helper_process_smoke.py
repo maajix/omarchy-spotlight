@@ -1,7 +1,4 @@
-"""A helper run that replaces one still exiting receives its own operands.
-
-Run: python3 tests/qml_helper_process_smoke.py
-"""
+"""A helper run that replaces one still exiting receives its own operands."""
 import os
 from pathlib import Path
 import subprocess

@@ -26,16 +26,12 @@ import "lib/Chord.js" as Chord
 import "lib/SettingsQueue.js" as SettingsQueue
 import "lib/WeatherIntent.js" as WeatherIntent
 
-// Spotlight — a Raycast-shaped command palette for Omarchy.
-//
-// One overlay, many providers. Each provider turns the query into rows; the
-// rows are plain data carrying a `kind`, and activate() is the only place that
+// Rows are plain data carrying a `kind`; activate() is the only place that
 // turns a kind into an effect. Nothing from the query is ever evaluated: the
 // calculator has its own parser and every command runs through an argv vector.
 Item {
   id: root
 
-  // ------------------------------------------------------------- injected
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
   property var shell: null
   onShellChanged: {
@@ -46,16 +42,15 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: (manifest && manifest.id) || "majix.spotlight"
-  // The shell's own application library, when the host hands one over.
-  //
-  // Omarchy 4.0.3 gates it behind a manifest kind of "menu" — which this
-  // manifest now declares — but the manifest that gate reads has been through
-  // an Instantiator model by the time it arrives, and a QVariantMap round trip
-  // leaves `kinds` an array that no longer answers to Array.isArray. The
-  // check inside manifestHasKind() therefore cannot pass for any third-party
-  // plugin, whatever it declares. Applications come from DesktopEntries
-  // instead while that holds; the moment the host starts handing the library
-  // over again, every path below switches back to it on its own.
+  // Omarchy 4.0.3 gates the shell's application library behind a manifest
+  // kind of "menu" — which this manifest now declares — but the manifest that
+  // gate reads has been through an Instantiator model by the time it arrives,
+  // and a QVariantMap round trip leaves `kinds` an array that no longer
+  // answers to Array.isArray. The check inside manifestHasKind() therefore
+  // cannot pass for any third-party plugin, whatever it declares. Applications
+  // come from DesktopEntries instead while that holds; the moment the host
+  // starts handing the library over again, every path below switches back to
+  // it on its own.
   readonly property var appLibrary: root.shell ? root.shell.appLibrary : null
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginFolder: decodeURIComponent(
@@ -80,13 +75,17 @@ Item {
     proc.run(root.helperArgv(["--stdin-args", args[0]]), args.slice(1))
   }
 
-  function copyText(text) {
-    var proc = copyProcessComponent.createObject(root)
+  function startWithStdin(component, text) {
+    var proc = component.createObject(root)
     if (!proc) return
     proc.stdinEnabled = true
     proc.running = true
     proc.write(String(text))
     proc.stdinEnabled = false
+  }
+
+  function copyText(text) {
+    root.startWithStdin(copyProcessComponent, text)
   }
 
   Component {
@@ -101,12 +100,7 @@ Item {
   // The terminal keeps its argv for its lifetime, so the command reaches
   // spotlight-prefill.bash through a private file the helper writes.
   function openPrefilledTerminal(text) {
-    var proc = prefillProcessComponent.createObject(root)
-    if (!proc) return
-    proc.stdinEnabled = true
-    proc.running = true
-    proc.write(String(text))
-    proc.stdinEnabled = false
+    root.startWithStdin(prefillProcessComponent, text)
   }
 
   Component {
@@ -127,7 +121,6 @@ Item {
     }
   }
 
-  // Every helper call answers with a single JSON object carrying an `ok` flag.
   // A refusal is not an error path here — the caller keeps its defaults, which
   // is what failing closed looks like for a launcher.
   function helperReply(raw) {
@@ -152,7 +145,6 @@ Item {
     return ""
   }
 
-  // ------------------------------------------------------------- state
   property bool opened: false
   property real presentationProgress: opened ? 1 : 0
   onPresentationProgressChanged: if (presentationProgress === 0 && !opened) root.finishClose()
@@ -266,9 +258,8 @@ Item {
     }
   }
 
-  // Rows currently on screen, as plain JS objects. displayModel mirrors only
-  // the display fields; the payload stays here and is read back by index, so
-  // ListModel never has to hold a nested object.
+  // displayModel mirrors only the display fields; the payload stays here and is
+  // read back by index, so ListModel never has to hold a nested object.
   property var rows: []
   property bool aiActive: false
   property bool aiBusy: false
@@ -280,8 +271,8 @@ Item {
   property int aiGeneration: 0
   property var aiProcess: null
 
-  // Async provider caches. Each is refreshed by its own Process and triggers a
-  // rebuild when it lands, so a slow provider never blocks the fast ones.
+  // Each async cache has its own Process and rebuilds when it lands, so a slow
+  // provider never blocks the fast ones.
   property var suggestionRows: []
   property string suggestionFor: ""
   property var fileRows: []
@@ -300,7 +291,7 @@ Item {
   property var currencyProcess: null
   property var pendingCurrency: null
 
-  // Destructive commands need a second Enter. Holds the row key that is armed.
+  // Destructive commands need a second Enter.
   property string armedKey: ""
 
   // The row the user deliberately put the cursor on — arrow keys, or a pointer
@@ -310,28 +301,23 @@ Item {
   // best answer onto a web suggestion.
   property string pinnedKey: ""
 
-  // Desktop ids Omarchy keeps out of its own launcher. AppLibrary applies this
-  // list itself, so it is read only when the fallback source is the one
-  // building the list.
+  // AppLibrary applies Omarchy's launcher hide list itself, so this copy is
+  // read only when the DesktopEntries fallback builds the list.
   property var appHides: Apps.hiddenMap([])
 
-  // The real Omarchy root-menu tree, projected by the helper into rows
-  // shaped exactly like Commands.js's own entries - commandRows() below
-  // merges the two without needing to know one came from a different
-  // source.
+  // Shaped exactly like Commands.js's own entries, so commandRows() merges the
+  // root-menu tree without needing to know it came from a different source.
   property var menuCommands: []
 
-  // Enabled panels, overlays and menus discovered through shell IPC.
   property var pluginCommands: []
 
-  // Live state of every toggle the helper could actually read, as
-  // { stateId: bool }. An id the probe could not answer is absent rather than
-  // false, and an absent id draws no switch: a missing state is unknown, and
-  // a switch that is confidently wrong is worse than no switch at all.
+  // An id the probe could not answer is absent rather than false, and an
+  // absent id draws no switch: a missing state is unknown, and a switch that
+  // is confidently wrong is worse than no switch at all.
   property var toggleStates: ({})
 
-  // Versioned learning store: stable items plus query-local contexts. The
-  // helper validates and bounds it before it reaches this long-lived process.
+  // The helper validates and bounds the store before it reaches this
+  // long-lived process.
   property var usage: Frecency.emptyStore()
 
   // Hard ceilings on everything the model will hold, applied where the rows
@@ -400,8 +386,6 @@ Item {
     setupCompleted: true
   })
 
-  // ------------------------------------------------------------- tour
-  // The setup tour replaces the search card inside the same PanelWindow.
   // Spotlight.qml does all of the tour's I/O; SetupTour.qml only paints.
   property bool tourActive: false
   property string bindingState: ""
@@ -411,10 +395,8 @@ Item {
   // tour is ever opened. The tour can still change it.
   readonly property string defaultChord: "ALT + SPACE"
   property bool autoBindDone: false
-  // A tour started from the settings panel hands back to it.
   property bool tourFromSettings: false
 
-  // ------------------------------------------------------- settings panel
   // The panel paints settings; this file writes them.
   property bool settingsActive: false
   property var aiModels: ({ claude: [], codex: [] })
@@ -423,10 +405,8 @@ Item {
   property bool settingsReadStale: false
   readonly property bool settingsSaveFailed: settingsWrites.failed
   property string settingsSaveError: ""
-  // spotlight.json was asked for while a write was queued; open it once saved.
   property bool editAfterSave: false
 
-  // ------------------------------------------------------------- theme
   // Shares the [menu] surface tokens, so any theme that styles the Omarchy
   // menu styles this too.
   readonly property color foreground: Commons.Color.menu.text
@@ -441,9 +421,9 @@ Item {
   readonly property color dividerColor: Util.alpha(Commons.Color.foreground, 0.06)
   readonly property string fontFamily: Style.font.menuFamily
 
-  // One left rail at `gutter`. The search glyph and every row icon align to
-  // it; a row is inset by `listPadding` and carries
-  // the remainder internally, so the rail survives the inset.
+  // The search glyph and every row icon align to one left rail at `gutter`; a
+  // row is inset by `listPadding` and carries the remainder internally, so the
+  // rail survives the inset.
   readonly property int gutter: Style.space(21)
   readonly property int listPadding: Style.space(10)
   readonly property int rowInset: gutter - listPadding
@@ -468,7 +448,6 @@ Item {
   readonly property int maxCardHeight: searchHeight + hairline
     + listPadding * 2 + maxListHeight + hairline + footerHeight
 
-  // ------------------------------------------------------------- lifecycle
   // The payload may carry {"query": "..."} so a keybind can summon Spotlight
   // already primed, e.g. bound to open straight into "remind me ".
   function open(payloadJson) {
@@ -729,7 +708,6 @@ Item {
       && root.settingsWrites.active.setupCompleted !== true
   }
 
-  // Re-raise an unfinished tour at the step the user left; fresh start otherwise.
   function resumeTour() {
     if (tour.started && !tour.singleStep) {
       root.tourActive = true
@@ -738,7 +716,6 @@ Item {
     } else root.showTour(0, false)
   }
 
-  // ------------------------------------------------------- maintenance
   function editSettingsFile() {
     root.dismiss()
     root.editAfterSave = true
@@ -775,7 +752,6 @@ Item {
     maintenanceProc.running = true
   }
 
-  // ------------------------------------------------------- settings panel
   function showSettingsPanel() {
     input.text = ""
     root.armedKey = ""
@@ -785,7 +761,6 @@ Item {
     settingsPanel.open()
   }
 
-  // Flush edits on every exit.
   function leaveSettingsPanel() {
     if (!root.settingsActive) return
     root.settingsActive = false
@@ -832,7 +807,6 @@ Item {
     root.openEditorWhenSaved()
   }
 
-  // ------------------------------------------------------------- tour
   function showTour(step, single) {
     input.text = ""
     root.armedKey = ""
@@ -843,8 +817,8 @@ Item {
     root.readBinding()
   }
 
-  // `patch` holds the settings keys to persist; {} means the tour was only
-  // looked at (single-step Done, or Esc on the shortcut chooser).
+  // An empty patch means the tour was only looked at (single-step Done, or Esc
+  // on the shortcut chooser).
   function finishTour(patch) {
     root.tourActive = false
     if (Object.keys(patch || {}).length > 0) {
@@ -914,7 +888,6 @@ Item {
     }
   }
 
-  // ------------------------------------------------------------- usage
   function bumpUsage(row) {
     if (!root.settings.learningEnabled || !row || !row.stableId) return
     if (row.resultType !== "app" && row.resultType !== "window"
@@ -967,6 +940,9 @@ Item {
     var oldRates = root.settings.currencyRates
     var oldAi = root.settings.aiEnabled === true
     var oldAiProvider = root.settings.aiProvider === "codex" ? "codex" : "claude"
+    function clamped(value, min, max, fallback) {
+      return isFinite(value) ? Util.clamp(value, min, max) : fallback
+    }
     root.settings = {
       webSuggestions: parsed.webSuggestions === true,
       currencyRates: parsed.currencyRates !== false,
@@ -985,16 +961,12 @@ Item {
       aiEffort: typeof parsed.aiEffort === "string" ? parsed.aiEffort : "",
       aiWebSearch: parsed.aiWebSearch === true,
       artifactSettings: parsed.artifactSettings || ({ weather: { defaultLocation: "" } }),
-      maxResults: isFinite(parsed.maxResults)
-        ? Util.clamp(parsed.maxResults, 8, root.maxGlobalResults) : 20,
-      maxApps: isFinite(parsed.maxApps)
-        ? Util.clamp(parsed.maxApps, 3, root.maxAppRows) : 8,
-      maxSuggestions: isFinite(parsed.maxSuggestions)
-        ? Util.clamp(parsed.maxSuggestions, 0, 8) : 4,
-      verticalPosition: isFinite(parsed.verticalPosition)
-        ? Util.clamp(parsed.verticalPosition, 0, 100) : 50,
-      horizontalPosition: isFinite(parsed.horizontalPosition)
-        ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
+      maxResults: clamped(parsed.maxResults, 8, root.maxGlobalResults, 20),
+      maxApps: clamped(parsed.maxApps, 3, root.maxAppRows, 8),
+      maxSuggestions: clamped(parsed.maxSuggestions, 0, 8, 4),
+      verticalPosition: clamped(parsed.verticalPosition, 0, 100, 50),
+      horizontalPosition: clamped(parsed.horizontalPosition, 0, 100, 50),
+      // Not clamped(): Number.isFinite refuses a numeric string that isFinite accepts.
       cardOpacity: Number.isFinite(parsed.cardOpacity)
         ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.60,
       setupCompleted: parsed.setupCompleted !== false
@@ -1109,7 +1081,6 @@ Item {
     return false
   }
 
-  // ------------------------------------------------------------- providers
   function row(spec) {
     return {
       key: String(spec.key || "").slice(0, 2048),
@@ -1138,8 +1109,7 @@ Item {
     }
   }
 
-  // Calculator, unit conversion, reminders, calendar and URLs. These
-  // are the rows that answer the query directly, so they sort above search.
+  // Intent rows answer the query directly, so they sort above search.
   function intentRows(q, filter) {
     var out = []
 
@@ -1261,7 +1231,6 @@ Item {
     return out
   }
 
-  // A space-separated engine prefix makes "gh quickshell" a GitHub search.
   function bangRows(q) {
     var bang = Web.bang(q)
     if (!bang) return []
@@ -1338,22 +1307,25 @@ Item {
     var out = []
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i].entry
-      var key = "app:" + String(entry.id || "")
+      var appId = String(entry.id || "")
+      var key = "app:" + appId
       if (learnedOnly && !Frecency.hasItem(root.usage, key)) continue
+      var name = root.appName(entry)
+      var icon = root.appIcon(entry.icon)
       out.push(root.row({
         key: key,
         kind: "app",
-        title: root.appName(entry),
+        title: name,
         subtitle: root.appSubtext(entry),
         accessory: "App",
-        image: root.appIcon(entry.icon),
+        image: icon,
         primaryLabel: "Open",
         keywords: Apps.entrySearchText(entry),
         resultType: "app",
         stableId: key,
         payload: {
-          appId: String(entry.id || ""), name: root.appName(entry),
-          icon: root.appIcon(entry.icon),
+          appId: appId, name: name,
+          icon: icon,
           comment: String(entry.comment || entry.genericName || "").slice(0, 512),
           exec: String(entry.execString || "").slice(0, 512),
           categories: (entry.categories || []).slice(0, 8).map(String)
@@ -1364,7 +1336,6 @@ Item {
     return out
   }
 
-  // Open windows, so "switch to that Slack window" is one query away.
   function windowRows(q, learnedOnly) {
     var candidates = []
     var values = []
@@ -1390,17 +1361,18 @@ Item {
     var ranked = Fuzzy.rank(candidates, q, root.maxGlobalResults)
     var out = []
     for (var j = 0; j < ranked.length; j++) {
+      var candidate = ranked[j]
       out.push(root.row({
-        key: "win:" + ranked[j].subtitle + ":" + ranked[j].title,
+        key: "win:" + candidate.subtitle + ":" + candidate.title,
         kind: "window",
-        title: ranked[j].title, subtitle: ranked[j].subtitle,
+        title: candidate.title, subtitle: candidate.subtitle,
         accessory: "Window", icon: "󰖯",
         primaryLabel: "Focus window",
         secondaryLabel: "Close window",
-        keywords: ranked[j].keywords,
+        keywords: candidate.keywords,
         resultType: "window",
-        stableId: ranked[j].stableId,
-        payload: { toplevel: ranked[j].toplevel }
+        stableId: candidate.stableId,
+        payload: { toplevel: candidate.toplevel }
       }))
     }
     return out
@@ -1473,7 +1445,6 @@ Item {
     return out
   }
 
-  // lib/Views.js builds and ranks the rows; this only fills in row defaults.
   function viewResultRows(name, q) {
     var specs = Views.rows(name, Query.viewDetails(name),
       { state: root.viewState, entries: root.viewRows, partial: root.viewPartial }, q, Fuzzy.match)
@@ -1727,7 +1698,6 @@ Item {
     return "Results"
   }
 
-  // ------------------------------------------------------------- assembly
   function rebuild() {
     if (!root.opened) return
     var q = String(root.query || "").trim()
@@ -1891,26 +1861,21 @@ Item {
     resultList.positionViewAtIndex(index, ListView.Contain)
   }
 
-  // ------------------------------------------------------------- actions
   function openUrl(url) {
     if (!url) return
     Util.execArgv(["omarchy-launch-browser", String(url)])
   }
 
-  // Spotify Jam links (spotify.link short links or open.spotify.com
-  // /socialsession/ URLs) resolve to an internal spotify:socialsession URI
-  // through the helper's spotify-jam subcommand — no network in QML. The URI
-  // goes straight to the desktop client: xdg-open gets intercepted by the
-  // browser's scheme-handler prompt instead of reaching it.
+  // The helper resolves the link, so QML does no network. The URI goes straight
+  // to the desktop client: xdg-open gets intercepted by the browser's
+  // scheme-handler prompt instead of reaching it.
   function openSpotifyJam(url) {
     jamProc.running = false
     root.startHelper(jamProc, ["spotify-jam", String(url)])
   }
 
-  property alias jamProc: jamProcess
-
   HelperProcess {
-    id: jamProcess
+    id: jamProc
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -1925,14 +1890,12 @@ Item {
     }
   }
 
-  // With holdIf, the terminal stays open only after that exit status.
   function openHeldTerminal(argv, holdIf) {
     var hold = holdIf === undefined ? [] : ["--hold-if", String(holdIf)]
     Util.execArgv(["omarchy-launch-terminal", "bash",
       root.pluginFolder + "/bin/spotlight-hold.bash"].concat(hold, argv))
   }
 
-  // Runs the step lib/Views.js chose for a view row; null leaves the panel open.
   function runViewAction(step) {
     if (!step) return
     root.dismiss()
@@ -1956,12 +1919,7 @@ Item {
     })
   }
 
-  // Enter comes through here rather than going straight at selectedIndex.
-  // With no deliberate cursor the intent is always "the best row for what I
-  // typed", and resolving that at the keystroke closes the window between a
-  // rebuild landing and the cursor settling onto it.
-  // The path a Ctrl+C would copy, or "" when the selected row has none. A
-  // folder copies as its own path, not its parent's.
+  // A folder copies as its own path, not its parent's.
   function copyPathTarget() {
     var r = root.selectedRow()
     return (r && r.resultType === "file" && r.payload && r.payload.path)
@@ -1975,7 +1933,9 @@ Item {
     root.copyText(path)
   }
 
-  // The row Enter and Tab act on: the deliberate cursor, else the best row.
+  // With no deliberate cursor the intent is always "the best row for what I
+  // typed", and resolving that at the keystroke closes the window between a
+  // rebuild landing and the cursor settling onto it.
   function targetIndex() {
     return root.pinnedKey ? root.selectedIndex : root.firstSelectableIndex()
   }
@@ -2141,16 +2101,13 @@ Item {
     }
   }
 
-  // Writes the event as an .ics next to the user's downloads and hands it to
-  // the desktop.
-  //
-  // The path is predictable, which is the whole problem with writing one: a
-  // shell redirect follows whatever symlink is already sitting at that name,
-  // so anything able to drop a file in ~/Downloads first picks the target. The
-  // helper creates the file O_EXCL|O_NOFOLLOW relative to a directory
-  // descriptor it has verified it owns, so an existing name — symlink or not —
-  // is stepped over rather than written through, and it reports back the path
-  // it actually used.
+  // The .ics path in ~/Downloads is predictable, which is the whole problem
+  // with writing one: a shell redirect follows whatever symlink is already
+  // sitting at that name, so anything able to drop a file in ~/Downloads first
+  // picks the target. The helper creates the file O_EXCL|O_NOFOLLOW relative to
+  // a directory descriptor it has verified it owns, so an existing name —
+  // symlink or not — is stepped over rather than written through, and it
+  // reports back the path it actually used.
   function saveIcs(payload) {
     var stamp = String(payload.stamp || payload.start).replace(/[^0-9TZ]/g, "").slice(0, 32)
     if (!stamp) return
@@ -2181,7 +2138,6 @@ Item {
     icsProc.stdinEnabled = false
   }
 
-  // ------------------------------------------------------------- async data
   function loadSuggestions(raw, forQuery) {
     if (forQuery !== String(root.query || "").trim()) return
     if (root.currencyQuery(Query.parse(forQuery).text)) return
@@ -2339,7 +2295,6 @@ Item {
     root.rebuild()
   }
 
-  // ------------------------------------------------------------- preview
   // Reserve the pane while results arrive; rows without a rich preview show
   // their name and description without changing the column layout.
   property var preview: null
@@ -2528,7 +2483,6 @@ Item {
       clipboardDebounce.restart()
     } else clipboardDebounce.stop()
 
-    // Any query change drops the page; loadTldr only stores a reply for the current query.
     root.tldrPage = null
     if (parsed.filter === "tldr" && parsed.text) {
       tldrDebounce.forQuery = q
@@ -3059,7 +3013,6 @@ Item {
     referenceItem: pointerFrame
   }
 
-  // ------------------------------------------------------------- surface
   PanelWindow {
     id: panel
     visible: root.opened || root.presentationProgress > 0 || panel.pendingBlurFrames > 0
@@ -3122,32 +3075,18 @@ Item {
       onTriggered: panel.focusPrimed = true
     }
 
-    // Anything that moves focus elsewhere - the compositor's own focus
-    // bind, alt-tab, a click on another output - must dismiss the launcher,
-    // the way losing focus dismisses Spotlight on macOS. Exclusive used to
-    // make this unreachable by construction; OnDemand makes it possible, but
-    // needs two different watchers, because Hyprland tracks "who has
-    // keyboard input" and "which window is active" separately and neither
-    // alone covers every way focus moves:
-    //
-    // - HyprlandFocusGrab.cleared fires on a click outside `windows`, or
-    //   another grab starting (e.g. opening a different Omarchy panel) - per
-    //   the hyprland-focus-grab-v1 protocol, that's the whole list. It does
-    //   NOT fire for a pure keyboard movefocus (SUPER+arrow): movefocus only
-    //   updates Hyprland's *active window* bookkeeping, it does not revoke
-    //   keyboard input from an on_demand layer surface, so nothing a grab
-    //   watches actually happens (confirmed against Hyprland's own
-    //   Actions::moveFocus, and hyprwm/Hyprland#8293/discussion #12663).
-    // - Hyprland.activeToplevelChanged is what movefocus *does* touch, so it
-    //   is the second watcher below, catching exactly the gap the grab
-    //   leaves open.
-    // - Switching to a workspace with no windows on it is a third gap on its
-    //   own: activeToplevel simply goes to null, and that transition does
-    //   not reliably fire activeToplevelChanged (confirmed live - switching
-    //   to an empty workspace left the overlay open). Hyprland's own
-    //   focused-workspace tracking changes unconditionally on any workspace
-    //   switch, windows or not, so it is the third watcher, for exactly the
-    //   case the other two both miss.
+    // Anything that moves focus elsewhere must dismiss the launcher, the way
+    // losing focus dismisses Spotlight on macOS. With OnDemand focus no single
+    // Hyprland signal covers every way focus moves, so three watchers each
+    // close one gap:
+    // - HyprlandFocusGrab.cleared: a click outside `windows`, or another grab
+    //   starting. A keyboard movefocus (SUPER+arrow) does not revoke input from
+    //   an on_demand layer surface, so the grab never sees it (Hyprland's
+    //   Actions::moveFocus, hyprwm/Hyprland#8293, discussion #12663).
+    // - activeToplevelChanged: what movefocus does touch.
+    // - focusedWorkspaceChanged: switching to an empty workspace sets
+    //   activeToplevel to null without reliably firing activeToplevelChanged,
+    //   while this fires on every switch, with or without windows.
     HyprlandFocusGrab {
       // A previous grab can report cleared while the same surface reacquires focus.
       active: root.opened && panel.focusPrimed
@@ -3218,7 +3157,6 @@ Item {
       // Swallow clicks so they don't reach the dismiss MouseArea behind.
       MouseArea { anchors.fill: parent; onClicked: {} }
 
-      // ------------------------------------------------------- search row
       Item {
         id: searchRow
         anchors { top: parent.top; left: parent.left; right: parent.right }
@@ -3379,7 +3317,6 @@ Item {
               root.copySelectedPath()
               event.accepted = true
             } else if (event.key === Qt.Key_Tab) {
-              // Tab completes the row Enter would act on.
               var completion = Query.completionText(root.folderPath
                 ? root.folderRows[root.folderIndex] : root.rows[root.targetIndex()])
               if (completion) {
@@ -3403,7 +3340,6 @@ Item {
         color: root.dividerColor
       }
 
-      // ------------------------------------------------------- results
       Item {
         id: resultsArea
         anchors {
@@ -3660,7 +3596,6 @@ Item {
           root.aiReadPosition = scrollY
       }
 
-      // ------------------------------------------------------- footer
       Rectangle {
         id: footerDivider
         anchors { bottom: footer.top; left: parent.left; right: parent.right }
@@ -3790,7 +3725,6 @@ Item {
       saveFailed: root.settingsSaveFailed
       saveError: root.settingsSaveError
       currentBinding: root.tourBinding.current
-      // Cap the panel height; the remaining rows scroll.
       availableHeight: Math.min(panel.height - Style.space(96),
                                 Math.max(Style.space(420), panel.height * 0.5))
       onChanged: function(patch) { root.queueSettings(patch) }

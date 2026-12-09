@@ -1,7 +1,3 @@
-"""Compile and lay out all fixture cards using the installed Quickshell runtime.
-
-Run: python3 tests/qml_artifacts_smoke.py
-"""
 import base64
 import json
 import os
@@ -233,6 +229,17 @@ ShellRoot {
           if (restored.completed.length) throw new Error("Checklist reset failed")
           for (var n = 0; n < 40; n++) probe.setChecklistProgress("fixture-" + n, [0])
           if (Object.keys(probe.checklistProgress).length !== 32) throw new Error("Checklist state is unbounded")
+          if (probe.checklistProgress["fixture-7"] !== undefined || probe.checklistProgress["fixture-8"] === undefined)
+            throw new Error("Checklist state did not drop the oldest entries")
+          for (var g = 0; g < 40; g++) probe.setGalleryStatus("image-" + g, "status " + g)
+          if (Object.keys(probe.galleryActions).length !== 16) throw new Error("Gallery status is unbounded")
+          if (probe.galleryActions["image-23"] !== undefined || probe.galleryActions["image-24"] !== "status 24"
+              || probe.galleryActions["image-39"] !== "status 39")
+            throw new Error("Gallery status did not drop the oldest entries")
+          probe.setGalleryStatus("image-24", "again")
+          probe.setGalleryStatus("image-40", "new")
+          if (probe.galleryActions["image-24"] !== "again" || probe.galleryActions["image-25"] !== undefined)
+            throw new Error("Gallery status did not refresh a repeated identity as the newest")
           console.log("ARTIFACT_SMOKE_OK", cards.count)
           Qt.quit()
         }

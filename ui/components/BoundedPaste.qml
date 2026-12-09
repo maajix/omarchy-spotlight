@@ -8,9 +8,8 @@ import Quickshell.Io
 // process, and the field only ever sees that bounded prefix.
 //
 // Place it inside the field and route the field's key presses through
-// handleKey(). It also takes the middle button (primary-selection paste). A
-// Controls field also needs ContextMenu.menu: null, since that menu's Paste is
-// Qt's own.
+// handleKey(); otherwise Ctrl+V still takes Qt's unbounded paste. A Controls
+// field also needs ContextMenu.menu: null, since that menu's Paste is Qt's own.
 MouseArea {
   id: paste
   required property Item target

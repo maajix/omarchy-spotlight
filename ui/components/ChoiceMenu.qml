@@ -3,15 +3,12 @@ import QtQuick.Controls
 import qs.Commons
 import qs.Commons as Commons
 
-// Single-select menu in Spotlight's own chrome. Enter/Space/Down open,
-// Up/Down or j/k move, Enter picks, Esc closes without leaving the surface.
 Rectangle {
   id: menu
 
   property SpotlightPalette chrome: SpotlightPalette {}
   property string value: ""
   property var options: []
-  // The list opens above the menu when it would run past this item's bottom edge.
   property Item bounds: null
   signal changed(string value)
 

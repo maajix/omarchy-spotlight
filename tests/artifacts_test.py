@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import unittest
+from datetime import datetime, timezone
 
 from helper_test import HELPER
 
@@ -210,3 +211,60 @@ class ArtifactTests(unittest.TestCase):
         option = comparison["properties"]["options"]["items"]["properties"]
         self.assertEqual(option["summary"]["maxLength"], 200)
         self.assertEqual(option["pros"]["items"]["maxLength"], 120)
+
+    def test_retrieved_at_is_stamped_only_when_a_card_cites_a_source(self):
+        url = "https://example.org/source"
+        stamp = r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+00:00\Z"
+        chart = {"title": "Usage", "variant": "bar", "unit": "GB", "note": "Example", "sourceUrl": "",
+                 "labels": ["A", "B"], "series": [{"label": "Usage", "values": [1, 2]}]}
+        option = {"name": "SCP", "price": "Free", "summary": "Simple copies", "pros": ["Installed"],
+                  "cons": ["No resume"], "facts": [], "sourceUrl": "", "recommended": False}
+        comparison = {"title": "Tools", "note": "Example", "options": [option, {**option, "name": "Rsync"}]}
+        entry = {"when": "Saturday", "title": "Breakfast", "description": "Slow start.",
+                 "status": "planned", "sourceUrl": ""}
+        timeline = {"title": "Weekend", "note": "Example", "entries": [entry]}
+        diagram = {"title": "Request", "note": "Example", "sourceUrl": "",
+                   "nodes": [{"id": "a", "label": "Client", "column": 0, "row": 0},
+                             {"id": "b", "label": "Server", "column": 0, "row": 1}],
+                   "edges": [{"from": "a", "to": "b", "label": ""}]}
+        checklist = {"title": "Plan", "note": "Example", "sourceUrl": "",
+                     "items": [{"title": "Check backups", "description": "Try a restore."}]}
+        place = {"name": "Example Ramen", "category": "Restaurant", "address": "Tokyo", "hours": "Not verified",
+                 "summary": "Illustrative", "rating": None, "ratingSource": "", "sourceUrl": ""}
+        places = {"title": "Places", "note": "Example", "places": [place]}
+        cases = [("chart", chart, {**chart, "sourceUrl": url}),
+                 ("comparison", comparison,
+                  {**comparison, "options": [option, {**option, "name": "Rsync", "sourceUrl": url}]}),
+                 ("timeline", timeline, {**timeline, "entries": [entry, {**entry, "sourceUrl": url}]}),
+                 ("diagram", diagram, {**diagram, "sourceUrl": url}),
+                 ("checklist", checklist, {**checklist, "sourceUrl": url}),
+                 ("places", places, {**places, "places": [place, {**place, "sourceUrl": url}]})]
+        for kind, unsourced, sourced in cases:
+            with self.subTest(kind):
+                validate = HELPER.ARTIFACT_VALIDATORS[kind]
+                self.assertEqual(validate(unsourced)["retrievedAt"], "")
+                self.assertRegex(validate(sourced)["retrievedAt"], stamp)
+        today = datetime.now(timezone.utc).date().isoformat()
+        weather = HELPER.ARTIFACT_VALIDATORS["weather"]({
+            "variant": "current", "location": "Berlin", "sourceUrl": url,
+            "days": [{"date": today, "summary": "Sunny", "temperatureC": 20,
+                      "lowC": None, "highC": None, "rainPercent": None}]})
+        self.assertEqual(weather["sourceUrl"], url)
+        self.assertRegex(weather["retrievedAt"], stamp)
+
+    @unittest.expectedFailure
+    def test_weather_text_rejects_hidden_controls(self):
+        # Known bug: weather skips the unsafe() guard every other card's text gets.
+        today = datetime.now(timezone.utc).date().isoformat()
+        card = {"variant": "current", "location": "Berlin\x1b", "sourceUrl": "https://example.org/weather",
+                "days": [{"date": today, "summary": "Sunny", "temperatureC": 20,
+                          "lowC": None, "highC": None, "rainPercent": None}]}
+        with self.assertRaises(ValueError):
+            HELPER.ARTIFACT_VALIDATORS["weather"](card)
+
+    @unittest.expectedFailure
+    def test_map_title_rejects_hidden_controls(self):
+        # Known bug: the map title skips the same unsafe() guard.
+        with self.assertRaises(ValueError):
+            HELPER.ARTIFACT_VALIDATORS["map"]({"title": "Berlin\x1b", "latitude": 52.52,
+                                               "longitude": 13.405, "zoom": 12})

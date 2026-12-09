@@ -771,6 +771,12 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(settings["learningEnabled"])
         self.assertEqual(settings["searchEngine"], "g")
 
+    @unittest.expectedFailure
+    def test_search_engine_rejects_a_trailing_newline(self):
+        # Known bug: re.match with "$" lets one trailing newline through, and
+        # cmd_suggest then denies the stored engine instead of using the default.
+        self.assertEqual(HELPER.normalize_settings({"searchEngine": "ddg\n"})["searchEngine"], "g")
+
     def test_file_reader_rejects_symlinks_and_oversized_files(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -795,12 +801,8 @@ class HelperTests(unittest.TestCase):
         return buf.getvalue()
 
     def _assert_payload_fits_qml(self, payload):
-        # Spotlight.qml checks `text.length` - JS counts UTF-16 code units,
-        # not code points, so a character outside the BMP counts twice
-        # there and once under Python's len(). This is the metric that
-        # actually has to stay under maxHelperPayloadChars (524288); a
-        # Python-len() check alone would pass on exactly the inputs that
-        # break it.
+        # Spotlight.qml checks `text.length`, which counts UTF-16 units: a non-BMP
+        # character counts twice there and once under len().
         utf16_units = len(payload.encode("utf-16-le")) // 2
         self.assertLess(utf16_units, 524288)
         parsed = json.loads(payload)
@@ -809,10 +811,8 @@ class HelperTests(unittest.TestCase):
         return parsed
 
     def test_files_json_stays_under_the_qml_payload_ceiling_on_long_paths(self):
-        # Each row repeats its path across path/name/dir, so a pool of long
-        # real-world paths can clear that ceiling well before FILES_COUNT
-        # does - this is what used to make loadFiles silently fall back to
-        # an empty list.
+        # Each row repeats its path across path/name/dir, so long paths clear the
+        # ceiling before FILES_COUNT does; loadFiles then fell back to an empty list.
         long_lines = b"\x00".join(
             ("/home/user/" + "x" * 580 + "-Downloads-%04d" % i).encode("utf-8")
             for i in range(400)
@@ -821,11 +821,8 @@ class HelperTests(unittest.TestCase):
         self.assertLess(len(parsed["files"]), 400)
 
     def test_files_json_stays_under_the_qml_payload_ceiling_with_json_escapes(self):
-        # Control characters are legal in a Linux filename and cmd_files
-        # does not reject them, but each one expands to a 6-char \\uXXXX
-        # escape in JSON regardless of ensure_ascii - a budget estimated
-        # from raw string length, rather than the real serialized size,
-        # undercounts this by up to 6x and can still overflow the ceiling.
+        # Control characters are legal in a filename and become 6-char \\uXXXX
+        # escapes, so a budget estimated from raw length undercounts up to 6x.
         control_component = ("a\x01" * 100)
         line = (
             "/home/user/" + "/".join([control_component] * 3) + "/Downloads%04d"
@@ -835,14 +832,10 @@ class HelperTests(unittest.TestCase):
         self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
 
     def test_files_json_stays_under_the_qml_payload_ceiling_with_non_bmp_paths(self):
-        # Non-BMP characters (outside U+0000-U+FFFF, e.g. most emoji) are
-        # exactly the case where Python len() and JS String.length diverge -
-        # this is what the 2x margin in FILES_JSON_BUDGET_CHARS is for. The
-        # component is sized close to FILES_PATH_CHARS so the *budget* is
-        # what stops row-building here, not FILES_COUNT - a short component
-        # would let all 400 rows through under either cutoff and never
-        # actually exercise the margin this test exists to protect.
-        emoji_component = "\U0001F600" * 450  # U+1F600, outside the BMP
+        # Non-BMP characters are where len() and String.length diverge, which the 2x
+        # margin in FILES_JSON_BUDGET_CHARS covers. The component is sized near
+        # FILES_PATH_CHARS so the budget, not FILES_COUNT, stops the rows.
+        emoji_component = "\U0001F600" * 450
         line = "/home/user/" + emoji_component + "/Downloads%04d"
         long_lines = b"\x00".join(
             (line % i).encode("utf-8") for i in range(400)) + b"\x00"
@@ -1059,6 +1052,19 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(usage["items"]["app:firefox"]["count"], 2)
         self.assertEqual(usage["items"]["action:theme.pick"]["count"], 3)
         self.assertNotIn("bang.gh", usage["items"])
+        self.assertEqual(usage["contexts"], {})
+
+    @unittest.expectedFailure
+    def test_usage_item_ids_reject_a_trailing_newline(self):
+        # Known bug: USAGE_ID_RE ends in "$" and is used with match().
+        usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox\n": {"count": 1, "last": 10}}})
+        self.assertEqual(usage["items"], {})
+
+    @unittest.expectedFailure
+    def test_usage_context_keys_reject_a_trailing_newline(self):
+        # Known bug: USAGE_CONTEXT_RE ends in "$" and is used with match().
+        usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox": {"count": 1, "last": 10}},
+                                        "contexts": {"query:ab\n": {"app:firefox": {"count": 1, "last": 10}}}})
         self.assertEqual(usage["contexts"], {})
 
     def test_path_fingerprints_are_stable_and_file_metadata_is_verified(self):
@@ -1326,7 +1332,6 @@ class MarketplaceReviewTests(unittest.TestCase):
 
 @contextlib.contextmanager
 def fake_home():
-    """A throwaway $HOME; restores the real one even when the test fails."""
     old = os.environ.get("HOME")
     home = tempfile.mkdtemp()
     os.environ["HOME"] = home
@@ -1338,7 +1343,6 @@ def fake_home():
 
 
 def run(handler, argv=None, stdin=b""):
-    """Run a helper command, feed it `stdin`, return its parsed JSON reply."""
     buf = io.StringIO()
     with mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin))):
         with contextlib.redirect_stdout(buf):
@@ -1347,7 +1351,6 @@ def run(handler, argv=None, stdin=b""):
 
 
 def read_until(proc, marker, timeout=5):
-    """Read an unbuffered stdout pipe until `marker` arrives; no fixed sleeps."""
     data = b""
     fd = proc.stdout.fileno()
     end = time.monotonic() + timeout
@@ -1575,6 +1578,22 @@ class SettingsWriteTests(unittest.TestCase):
             (cfg / "spotlight.json").unlink()
             self.assertFalse(run(HELPER.cmd_read_settings)["settings"]["setupCompleted"])
 
+    def test_file_writers_finish_payloads_that_os_write_accepts_in_pieces(self):
+        real_write = os.write
+        payload = b"0123456789abcdef"
+        with fake_home() as home, \
+                mock.patch.object(HELPER.os, "write", side_effect=lambda fd, data: real_write(fd, bytes(data[:3]))):
+            dirfd = HELPER.home_fd()
+            try:
+                HELPER.write_atomic(dirfd, "atomic", payload)
+                self.assertTrue(HELPER.write_new(dirfd, "new", payload))
+            finally:
+                os.close(dirfd)
+            reply = run(HELPER.cmd_write_ics, ["20261209T100000Z"], payload)
+            self.assertEqual((home / "atomic").read_bytes(), payload)
+            self.assertEqual((home / "new").read_bytes(), payload)
+            self.assertEqual(Path(reply["path"]).read_bytes(), payload)
+
 
 class BindingTests(unittest.TestCase):
     def setUp(self):
@@ -1647,10 +1666,9 @@ class BindingTests(unittest.TestCase):
             })
 
     def test_bound_chords_is_unknown_when_the_compositor_does_not_answer(self):
-        # The regression this guards: omarchy-menu-keybindings --print exits 0
-        # and prints its static entries when the dynamic query fails, so the
-        # chord the tour wants reads as free and gets taken from whatever
-        # already holds it. Asking the compositor makes that state unknown.
+        # --print exits 0 with only its static entries when the dynamic query
+        # fails, so the tour's chord read as free and was taken from whatever held
+        # it. Asking the compositor makes that state unknown.
         self.binds_output = None
         self.print_output = PRINT_FIXTURE
         self.assertEqual(HELPER._bound_chords(), (None, []))
@@ -1678,8 +1696,7 @@ class BindingTests(unittest.TestCase):
     def test_print_never_clears_a_modifier_the_socket_could_not_name(self):
         # --print naming one chord under SUPER is no evidence it named every
         # SUPER bind the socket could not, so the modifier stays unreliable
-        # however rich --print looks. This is where counting entries would
-        # turn into a guess.
+        # however rich --print looks.
         self.print_output = (
             "SUPER + 1 \u2192 Switch to workspace 1\n"
             "SUPER + 2 \u2192 Switch to workspace 2\n").encode("utf-8")
@@ -1757,11 +1774,9 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(HELPER._bound_chords(), (None, []), bad)
 
     def test_a_universal_submap_bind_still_holds_the_chord(self):
-        # A bind under a submap normally waits for that submap to be
-        # entered, but the universal flag is what makes it fire everywhere,
-        # so it occupies the chord in the default map like any other.
-        # Hyprland writes the flag as the string "true", which means Python
-        # truthiness would read "false" as yes.
+        # The universal flag makes a submap bind fire everywhere, so it occupies
+        # the chord in the default map. Hyprland writes the flag as the string
+        # "true", so truthiness would read "false" as yes.
         self.print_output = b""
         for flag, occupied in (("true", True), (True, True), ("TRUE", True),
                                ("false", False), (False, False), ("", False),
@@ -2186,10 +2201,8 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertIsNone(HELPER._menu_resolve_argv("omarchy-dns $CUSTOM_DNS"))
 
     def test_action_does_not_expand_a_variable_that_merely_starts_with_home(self):
-        # $HOMEDIR is a different variable that happens to start with the
-        # same four letters - a substring replace turned it into a
-        # fabricated path instead of leaving it as the unresolved variable
-        # it is, which the token-with-a-$-left-in-it check rejects.
+        # $HOMEDIR is a different variable; a substring replace turned it into a
+        # fabricated path.
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2201,11 +2214,7 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_with_a_single_quoted_home_stays_literal_not_expanded(self):
-        # Single quotes in real Bash mean literal - $HOME under them is
-        # never a variable reference, so the correct argv value is the
-        # literal string "$HOME/a", not an expanded path and not a
-        # rejection (this is now resolvable exactly, not just detectable
-        # as wrong - see the quote-aware tokeniser).
+        # Single quotes are literal in Bash: the argv holds the string "$HOME/a".
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2220,14 +2229,10 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_with_a_quote_concatenation_trick_stays_literal(self):
-        # Bash joins an adjacent quoted and unquoted span into one token
-        # with no whitespace between them, so `'$'HOME/a` - a single-quoted
-        # literal `$` immediately followed by unquoted `HOME/a` - is the
-        # literal string "$HOME/a", never an expansion of $HOME: only the
-        # `$` itself was ever quoted, and unquoted `HOME/a` has no `$` in
-        # it to expand. Found by review: a check that only asks "is the
-        # whole $HOME substring inside quotes" cannot see this, since no
-        # quote in the source spans all of "$HOME".
+        # Bash joins adjacent quoted and unquoted spans, so `'$'HOME/a` is the
+        # literal "$HOME/a": only the `$` is quoted, and `HOME/a` has no `$` to
+        # expand. No quote spans all of "$HOME", so checking for a quoted $HOME
+        # substring misses this.
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2247,13 +2252,8 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_keeps_shell_metacharacters_literal_inside_quotes(self):
-        # ?, &, *, {}, [] only mean anything to a real shell when they are
-        # not quoted - found by review, rejecting them unconditionally (a
-        # regex over the raw string before tokenising) made a harmless,
-        # already-quoted URL query string vanish from the catalogue, the
-        # same false-negative failure this module otherwise avoids on
-        # purpose. omarchy-launch-webapp with a quoted URL is a real,
-        # common shape in the shipped tree.
+        # ?, &, *, {}, [] are literal inside quotes. A quoted URL query for
+        # omarchy-launch-webapp is a common shape in the shipped tree.
         self.assertEqual(
             HELPER._menu_resolve_argv("omarchy-launch-webapp 'https://x.com/?a=1&b=2'"),
             ["omarchy-launch-webapp", "https://x.com/?a=1&b=2"],
@@ -2264,11 +2264,8 @@ class MenuCommandsTests(unittest.TestCase):
         )
 
     def test_action_tilde_expansion_respects_real_token_boundaries(self):
-        # Found by review: a regex checking "is there a ~ somewhere between
-        # a pair of quotes" could match across two separate quoted tokens
-        # rather than within one, falsely treating an unquoted ~ in between
-        # as though it were quoted. A real per-character tokeniser cannot
-        # make that mistake.
+        # A ~ between two separately quoted tokens is unquoted; a regex looking for
+        # a ~ anywhere between quotes treated it as quoted.
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2283,10 +2280,8 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_rejects_redirection_background_and_glob_operators(self):
-        # Real evidence from the review: shlex tokenises these into
-        # syntactically valid-looking argv (">"/"&" as literal tokens)
-        # instead of raising, so the operator blacklist - not shlex itself -
-        # is what has to catch them.
+        # shlex tokenises these into valid-looking argv (">" and "&" as literal
+        # tokens), so the reject set is what has to catch them.
         for action in (
             "omarchy-dns DHCP > /tmp/dns.log",
             "omarchy-dns DHCP 2> /tmp/dns.log",
@@ -2300,11 +2295,8 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertIsNone(HELPER._menu_resolve_argv(action), action)
 
     def test_action_rejects_nonleading_unquoted_tilde(self):
-        # Bash expands ~ after the `=`/`:` in assignment-shaped words, but
-        # this lexer deliberately does not implement the complete assignment
-        # grammar. Passing it through literally would execute a different
-        # argv, so ambiguous non-leading unquoted forms fail closed. A quoted
-        # tilde is unambiguously literal and remains supported.
+        # Bash expands ~ after the `=`/`:` in assignment-shaped words, a grammar
+        # the lexer does not implement. A quoted tilde stays literal.
         for action in (
             "omarchy-probe x=~/foo",
             "omarchy-probe x=a:~/foo",
@@ -2317,20 +2309,13 @@ class MenuCommandsTests(unittest.TestCase):
         )
 
     def test_action_rejects_an_unquoted_newline_as_a_command_separator(self):
-        # Found by review: \n is whitespace to Python's isspace() but a
-        # command separator to real Bash, not a word separator - two lines
-        # are two commands, never one command with an extra argument. This
-        # is the exact failure that reproved the very first review round;
-        # a lexer rewrite reintroduced it by checking isspace() before the
-        # reject-char set that already listed \n.
+        # \n separates commands in Bash, not words: two lines are two commands,
+        # never one command with an extra argument.
         self.assertIsNone(HELPER._menu_resolve_argv("omarchy-a\nomarchy-b"))
 
     def test_action_rejects_named_and_special_tilde_forms(self):
-        # Only `~` alone and `~/...` are ever expanded - found by review,
-        # expanding any leading ~ unconditionally fabricated a path for
-        # `~user` (another user's home directory), `~+` ($PWD) and `~-`
-        # ($OLDPWD), none of which this module can resolve correctly
-        # without guessing.
+        # `~user`, `~+` ($PWD) and `~-` ($OLDPWD) name other paths; only `~` and
+        # `~/...` are expanded.
         for action in ("omarchy-probe ~foo", "omarchy-probe ~foo/bar", "omarchy-probe ~+", "omarchy-probe ~-"):
             self.assertIsNone(HELPER._menu_resolve_argv(action), action)
         old_home = os.environ.get("HOME")
@@ -2345,40 +2330,27 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_keeps_an_explicit_empty_quoted_argument(self):
-        # Found by review: '' and "" are legitimate empty arguments in real
-        # Bash, not nothing - dropping them shifts every positional
-        # argument after it, silently calling the command with the wrong
-        # arity.
+        # '' and "" are real empty arguments; dropping one shifts every later
+        # argument.
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe '' tail"), ["omarchy-probe", "", "tail"])
         self.assertEqual(HELPER._menu_resolve_argv('omarchy-probe ""'), ["omarchy-probe", ""])
 
     def test_action_rejects_ansi_c_and_locale_quoting(self):
-        # Found by review: $'...' (ANSI-C quoting) and $"..." (locale
-        # quoting) are real Bash constructs this module does not
-        # implement. Treating the $ as a literal dollar sign here (as it
-        # correctly is inside already-open double quotes, where a lone '
-        # has no special meaning) accepted the action with the wrong
-        # argument - $'abc' means the single argument "abc" in Bash, not a
-        # literal "$" followed by a separately-quoted "abc".
+        # ANSI-C and locale quoting: $'abc' is the argument "abc", not "$"
+        # followed by a quoted "abc".
         self.assertIsNone(HELPER._menu_resolve_argv("omarchy-probe $'abc'"))
         self.assertIsNone(HELPER._menu_resolve_argv('omarchy-probe $"abc"'))
 
     def test_action_keeps_carriage_return_vtab_formfeed_literal_in_a_word(self):
-        # Found by review: Python's str.isspace() is true for \r/\v/\f too,
-        # but Bash's default IFS is only space/tab/newline - those three
-        # are ordinary characters *inside* a Bash word, not separators.
-        # Splitting a word on them shifted positional arguments, the same
-        # class of bug as newline being consumed by isspace() before the
-        # reject check could see it, just narrower in practice.
+        # Bash's IFS is space, tab and newline: \r, \v and \f stay inside the word
+        # although isspace() is true for them.
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe a\rb"), ["omarchy-probe", "a\rb"])
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe a\vb"), ["omarchy-probe", "a\vb"])
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe a\fb"), ["omarchy-probe", "a\fb"])
 
     def test_systemctl_action_is_rejected_regardless_of_shape(self):
-        # The exact case Commands.js already refuses by hand (its own
-        # comment: a bare systemctl call costs the marketplace listing its
-        # automatic Verified status) - argv-clean, two tokens, no shell
-        # operator at all, and still must not pass the argv[0] gate.
+        # A bare systemctl call costs the marketplace listing its automatic
+        # Verified status (see Commands.js), even as a clean two-token argv.
         self.assertIsNone(HELPER._menu_resolve_argv("systemctl suspend"))
         self.assertIsNone(HELPER._menu_resolve_argv("systemctl hibernate"))
 
@@ -2404,10 +2376,9 @@ class MenuCommandsTests(unittest.TestCase):
             HELPER._INSTALLED_PACKAGES = original
 
     def test_when_pkg_present_shows_rather_than_hides_on_a_truncated_listing(self):
-        # None now distinctly means "truncated/unknown", not "not yet read"
-        # (that is the "unread" sentinel) - a truncated pacman -Qq listing
-        # must not read as "package absent" for a plain check, nor as
-        # "package present" for a negated one; both must default to shown.
+        # None means truncated, unlike the "unread" sentinel. A truncated listing
+        # must not read as absent for a plain check nor as present for a negated
+        # one; both show the row.
         original = HELPER._INSTALLED_PACKAGES
         HELPER._INSTALLED_PACKAGES = None
         try:
@@ -2431,12 +2402,9 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertFalse(HELPER._menu_when_allows("[[ -f %s/missing ]]" % directory))
 
     def test_when_path_respects_quote_type_for_home_and_tilde_expansion(self):
-        # Found by review: $HOME expands inside double quotes and unquoted
-        # text (real Bash's rule) but never inside single quotes; ~ never
-        # expands under any quoting. A literal directory named "$HOME" or
-        # "~" almost certainly does not exist, so the un-negated condition
-        # is False and the negated one True - if either got expanded, the
-        # real home directory (which does exist) would flip both results.
+        # $HOME expands unquoted or in double quotes, ~ only unquoted. Directories
+        # literally named "$HOME" or "~" do not exist, so a wrong expansion to the
+        # real home would flip both results.
         self.assertFalse(HELPER._menu_when_allows("[[ -d '$HOME' ]]"))
         self.assertTrue(HELPER._menu_when_allows("[[ ! -d '$HOME' ]]"))
         self.assertFalse(HELPER._menu_when_allows('[[ -d "~" ]]'))
@@ -2448,9 +2416,7 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertTrue(HELPER._menu_when_allows('[[ -d "$HOME" ]]'))
 
     def test_when_path_exists_handles_quoted_paths_with_spaces(self):
-        # A quoted path is the normal, equivalent Bash form - the previous
-        # regex captured the quotes themselves as part of the filename, so
-        # `[[ -d "/" ]]` came back False even though `/` plainly exists.
+        # Quotes delimit the path; capturing them made `[[ -d "/" ]]` false.
         self.assertTrue(HELPER._menu_when_allows('[[ -d "/" ]]'))
         self.assertTrue(HELPER._menu_when_allows("[[ -d '/' ]]"))
         with tempfile.TemporaryDirectory() as directory:
@@ -2477,12 +2443,9 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertEqual(merged["personal"]["action"], "omarchy-x")
 
     def test_merge_does_not_leave_a_stale_action_when_an_extension_turns_it_into_a_link(self):
-        # The review's main finding: merging raw dicts (rather than
-        # normalizing each source first, as the real MenuModel.js does)
-        # let a default action survive under an extension's replacement
-        # label even though the extension itself no longer sets `action`
-        # at all - the exact case where the real menu runs nothing and
-        # Spotlight would otherwise have kept running the old command.
+        # Merging raw dicts, instead of normalizing each source first as
+        # MenuModel.js does, kept the default action alive under the extension's
+        # link label, where the real menu runs nothing.
         default_items = HELPER._menu_parse_items(
             json.dumps({"custom": {"label": "Original", "action": "omarchy-x"}}).encode()
         )
@@ -2551,27 +2514,17 @@ class MenuCommandsTests(unittest.TestCase):
                 self.assertFalse(any(row["key"] == "menu:" + item_id for row in rows))
 
     def test_menu_commands_exclude_ids_that_collide_with_commands_js(self):
-        # Keybindings and Screensaver already exist by hand in Commands.js
-        # with different (Screensaver: opposite) behaviour - a second,
-        # differently-behaving row under the same title is a worse outcome
-        # than the menu tree's copy being absent from this catalogue.
-        #
-        # Found by review: asserting id-not-in-emitted-set against
-        # MENU_SKIP_IDS itself is a tautology for a typo'd id (it can never
-        # appear, whether the skip worked or the id was simply never real),
-        # so this checks the actual property that matters - no title this
-        # module emits collides with one of Commands.js's curated titles -
-        # rather than trusting the skip list to grade its own homework.
+        # Keybindings and Screensaver exist in Commands.js with different
+        # (Screensaver: opposite) behaviour. Checked against emitted titles, not
+        # MENU_SKIP_IDS: a typo'd id would never appear either way.
         commands_js_titles = {"Keybindings", "Screensaver"}
         for row in self._fixture_menu_commands():
             self.assertNotIn(row["title"], commands_js_titles, row)
 
     def test_menu_commands_stops_before_exceeding_the_json_budget(self):
-        # Row count and per-label clamps alone do not bound the real
-        # serialized payload; MENU_JSON_BUDGET_CHARS is the defense-in-depth
-        # that actually has to trip. Shrink the budget rather than trying to
-        # organically produce >200000 chars, so the assertion is exact and
-        # not dependent on today's field-length constants.
+        # Row count and label clamps do not bound the serialized payload. The
+        # budget is shrunk so the assertion does not depend on today's field
+        # limits.
         original_default = HELPER._menu_read_default
         original_user = HELPER._menu_read_user
         original_budget = HELPER.MENU_JSON_BUDGET_CHARS
@@ -2654,22 +2607,13 @@ class MenuCommandsTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "bash not available")
 class TokenizeVsBashTests(unittest.TestCase):
-    """A compact differential harness against real Bash - not exhaustive,
-    but the shape of check that actually caught every defect found across
-    review rounds 6-8 (a newline regression, ~user/~+/~- fabrication, a
-    dropped empty quoted argument, ANSI-C/locale quoting), none of which an
-    inline unit test asserting one input/output pair at a time had managed
-    to catch before the bug was already reported by a human reviewer.
+    """A differential check against real Bash, not exhaustive.
 
-    Each action runs for real under `bash -c`, with PATH restricted to a
-    directory of shim executables that record their own argv instead of
-    doing anything - so nothing real ever executes, and the check is
-    self-validating rather than needing a hand-maintained expected-output
-    table: if Bash runs the shim exactly once, _menu_resolve_argv must
-    return that exact argv; if Bash runs it zero times (a syntax error) or
-    more than once (e.g. a newline splitting one action into two
-    commands), _menu_resolve_argv must return None, since this module only
-    ever accepts an action that is unambiguously one single simple command.
+    Each action runs under `bash -c` with PATH limited to shims that only
+    record their argv. If Bash runs a shim exactly once, _menu_resolve_argv
+    must return that argv; zero runs (a syntax error) or several (a newline
+    splitting the action) require None, because only one simple command is
+    ever accepted.
     """
 
     SHIM_NAMES = ("omarchy-probe", "omarchy-a", "omarchy-b")
@@ -2697,11 +2641,8 @@ class TokenizeVsBashTests(unittest.TestCase):
         with tempfile.NamedTemporaryFile(prefix="menu-tokenize-log-", suffix=".jsonl", delete=False) as f:
             logfile = f.name
         try:
-            # cwd is a scratch directory, not the repo: a case like "a > b"
-            # is meant to be *rejected*, precisely because Bash really
-            # would create a file named "b" here - which is exactly what
-            # happens when this harness runs the action for real to find
-            # out, and it must not land in the repo's own working tree.
+            # A scratch cwd: rejected cases such as "a > b" really create "b" when
+            # Bash runs them.
             with tempfile.TemporaryDirectory(prefix="menu-tokenize-cwd-") as cwd:
                 env = {
                     "PATH": self.shimdir,
@@ -2719,13 +2660,9 @@ class TokenizeVsBashTests(unittest.TestCase):
             os.unlink(logfile)
 
     def _assert_agrees_with_bash(self, action):
-        # Over-rejecting is always safe here by this module's own explicit
-        # policy (unrecognised syntax is excluded, never guessed at), so
-        # only one direction is actually a bug: this module accepting an
-        # action and resolving it to something other than what Bash itself
-        # would run it as. A None result is never asserted against Bash -
-        # it is deliberately conservative for several real constructs
-        # (~user, for instance) that Bash would run unambiguously.
+        # Only accepting an action and resolving it differently from Bash is a
+        # bug. None is never checked against Bash: rejecting is deliberately
+        # conservative for constructs Bash would run (~user, for instance).
         invocations = self._bash_invocations(action)
         got = HELPER._menu_resolve_argv(action)
         if got is None:
@@ -2764,11 +2701,8 @@ class TokenizeVsBashTests(unittest.TestCase):
             "omarchy-probe $HOMEDIR/a",
             "omarchy-probe a > b",
             "omarchy-probe a < b",
-            # Not "a & b": backgrounding races bash's own exit against the
-            # shim's file write, since bash -c does not wait on background
-            # jobs before exiting - unreliable to assert here, and the
-            # rejection is already pinned deterministically by the plain
-            # unit tests above.
+            # Not "a & b": bash -c does not wait for background jobs, so the shim's
+            # write races bash's exit. The unit tests above pin that rejection.
             "omarchy-probe a && b",
             "omarchy-probe a || b",
             "omarchy-probe a; b",
@@ -2788,8 +2722,6 @@ class TokenizeVsBashTests(unittest.TestCase):
 
 
 class ToggleStatesTests(unittest.TestCase):
-    """The switch in the result list is only ever as honest as this probe."""
-
     def _states(self):
         """Flag files only: the command probes get their own tests."""
         with mock.patch.dict(HELPER.TOGGLE_PROBES, {}, clear=True):
@@ -3170,8 +3102,6 @@ class CurrencyTests(unittest.TestCase):
 
 
 class PreviewTests(unittest.TestCase):
-    """The preview pane's helper calls: bounded, re-identified, and private by default."""
-
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -3673,6 +3603,17 @@ class CurrencyRatesTests(unittest.TestCase):
         self.assertEqual(fetch.call_args[0][0], "https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,GBP,CHF")
         self.assertEqual(list(records), ["USD"])
 
+    def test_batch_deadline_interrupts_a_stalled_fetch_and_restores_alarm(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        start = time.monotonic()
+        with mock.patch.object(HELPER, "CURRENCY_DEADLINE", 0.03), \
+                mock.patch.object(HELPER, "fetch_json", side_effect=lambda *_: time.sleep(2)):
+            with self.assertRaisesRegex(TimeoutError, "currency lookup deadline exceeded"):
+                HELPER.currency_fetch_many("EUR", ["USD"])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+
 
 class SpotifyJamTests(unittest.TestCase):
     def test_redirects_validate_scheme_and_host_before_requesting_next_hop(self):
@@ -3723,6 +3664,17 @@ class SpotifyJamTests(unittest.TestCase):
         follow.assert_called_once()
         self.assertTrue(reply["ok"])
         self.assertEqual(reply["uri"], "spotify:socialsession:AbCdEfGh12345678")
+
+    def test_short_link_deadline_interrupts_a_stalled_redirect_and_restores_alarm(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        start = time.monotonic()
+        with mock.patch.object(HELPER, "JAM_DEADLINE", 0.03), \
+                mock.patch.object(HELPER, "jam_follow", side_effect=lambda *_: time.sleep(2)):
+            with self.assertRaisesRegex(TimeoutError, "jam lookup deadline exceeded"):
+                HELPER.cmd_spotify_jam(["https://spotify.link/AbCdEf12345"])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
 
     def test_rejects_foreign_hosts_and_schemes(self):
         self.assertFalse(self.run_jam("https://evil.com/socialsession/AbCdEfGh12345678")["ok"])

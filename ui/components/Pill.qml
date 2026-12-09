@@ -1,8 +1,6 @@
 import QtQuick
 import qs.Commons
 
-// Outlined button with an optional caption beside its label. Selected state
-// swaps the outline for the accent.
 Rectangle {
   id: pill
 

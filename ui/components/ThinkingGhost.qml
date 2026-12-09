@@ -1,6 +1,6 @@
 import QtQuick
 
-// Decorative dotted mascot. Paint once; floating and breathing animate its texture.
+// Painted once; drift and breath animate the texture instead of repainting.
 Item {
   id: ghost
   property color tint: "#9bd2ff"

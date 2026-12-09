@@ -18,12 +18,16 @@ Item {
   property var result: null
   property var helperCommand: []
   property var galleryActions: ({})
-  function setGalleryStatus(identity, status) {
-    var next = {}, keys = Object.keys(galleryActions).filter(function(key) { return key !== identity }).slice(-15)
-    keys.forEach(function(key) { next[key] = panel.galleryActions[key] })
-    next[identity] = status
-    galleryActions = next
+  function withNewest(map, key, value, limit) {
+    var next = {}
+    Object.keys(map)
+      .filter(function(other) { return other !== key })
+      .slice(-(limit - 1))
+      .forEach(function(other) { next[other] = map[other] })
+    next[key] = value
+    return next
   }
+  function setGalleryStatus(identity, status) { galleryActions = withNewest(galleryActions, identity, status, 16) }
   function imageAction(identity, action) {
     if (galleryProcess.running || !helperCommand.length || !/^[0-9a-f]{64}$/.test(identity)
         || ["save", "apply"].indexOf(action) < 0) return
@@ -51,15 +55,10 @@ Item {
       if (!galleryProcess.delivered) panel.setGalleryStatus(galleryProcess.identity, "Image action failed")
     })
   }
-  // ponytail: remember up to 32 checklists in this shell session. Add disk
-  // persistence only when progress must survive a shell restart.
+  // Kept in memory for 32 checklists: add disk persistence only when progress
+  // must survive a shell restart.
   property var checklistProgress: ({})
-  function setChecklistProgress(id, completed) {
-    var next = {}, keys = Object.keys(checklistProgress).filter(function(key) { return key !== id }).slice(-31)
-    keys.forEach(function(key) { next[key] = panel.checklistProgress[key] })
-    next[id] = completed.slice()
-    checklistProgress = next
-  }
+  function setChecklistProgress(id, completed) { checklistProgress = withNewest(checklistProgress, id, completed.slice(), 32) }
   signal copyRequested(string value)
   signal openRequested(string url)
   signal backRequested()

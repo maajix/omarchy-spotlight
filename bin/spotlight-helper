@@ -24,7 +24,7 @@ the ownership check. File components are opened O_NOFOLLOW and must be regular
 files owned by us, which is what keeps a planted symlink, FIFO or device out.
 """
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import base64
 import errno
 import fcntl
@@ -103,31 +103,23 @@ CURRENCY_PREVIEW_QUOTES = 8
 
 FILES_BYTES = 256 * 1024
 FILES_DEADLINE = 3.0
-# The shell ranks and shows only the best few of these, so this is a scan
-# pool, not a display count: raising it costs `fd` little (its own walk
-# dominates the latency, not the result cap) but is what lets a real match
-# survive being buried behind everything a bare directory walk happens to
-# find first. 400 short paths sits well under FILES_BYTES.
+# A scan pool, not a display count: the shell shows only the best few, and a
+# larger pool lets a real match survive behind whatever a bare directory walk
+# finds first. fd's own walk dominates the latency, not this cap. It must stay
+# well under FILES_BYTES, or fd's output is cut before the pool fills.
 FILES_COUNT = 400
 FILES_PATH_CHARS = 1024
 FILES_PATTERN_CHARS = 256
 FILES_MAX_TERMS = 8
-# Each row repeats its path across path/name/dir plus JSON structure, so 400
-# short real-world hits (35-50 KB raw from `fd`) can still project into a
-# payload several times that size — measured able to clear Spotlight.qml's
-# maxHelperPayloadChars (524288) well before hitting FILES_COUNT, on long
-# real paths. This stops row-building on real (not estimated) JSON size,
-# comfortably under that ceiling, rather than hoping FILES_COUNT alone keeps
-# the payload small enough.
+# Row count alone does not bound the reply: each row repeats its path in
+# path/name/dir, so long real paths clear Spotlight.qml's
+# maxHelperPayloadChars (524288) before FILES_COUNT, and the shell then drops
+# the whole reply. Rows stop on the real JSON size instead.
 #
-# "Comfortably" has to mean at least 2x, not just "under": this is counted
-# in Python `len()` (code points), but the ceiling it protects is JS
-# `String.length` (UTF-16 code units) on the other side of the JSON — any
-# character outside the BMP counts double there and not here. Measured
-# break-even against a real emit() of a payload that is nearly all
-# non-BMP: ~265000. 200000 keeps that difference from ever mattering —
-# raising this constant without re-deriving that margin reintroduces the
-# empty-results bug this budget exists to prevent.
+# Keep at least a 2x margin: len() counts code points, the ceiling counts JS
+# UTF-16 units, where non-BMP characters count double. An all-non-BMP reply
+# breaks even at ~265000; raising this without re-deriving that margin brings
+# the empty-results bug back.
 FILES_JSON_BUDGET_CHARS = 200000
 
 PORTS_BYTES = 128 * 1024
@@ -171,7 +163,6 @@ SSH_HOSTS = 200
 SSH_ALIAS_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 SSH_DIRECTIVE_RE = re.compile(r"^\s*(Host|Include)\s*(?:=\s*|\s+)(.*)$", re.I)
 
-# The preview pane: one file, entry or unit at a time, all of it bounded.
 PREVIEW_TEXT_BYTES = 16 * 1024
 PREVIEW_TEXT_LINES = 40
 PREVIEW_LINE_CHARS = 240
@@ -233,24 +224,20 @@ ICS_STAMP_RE = re.compile(r"^[0-9TZ]{1,32}$")
 # plus a distinctive comment prefix on the line it replaces, so the whole
 # edit reverts byte for byte (cmd_revert_binding).
 BINDINGS_BYTES = 256 * 1024
-# Whether a chord is free is a question about the compositor, so it is asked
-# of the compositor: Hyprland's IPC socket answers `j/binds` with its live
-# bind table. The socket is what fails when Hyprland is unreachable, and
-# failing is the point - `omarchy-menu-keybindings --print` formats a menu
-# and still exits 0 printing only its static entries when the dynamic query
-# dies, which reads downstream as "every other chord is free".
+# Whether a chord is free is asked of the compositor: Hyprland's IPC socket
+# answers `j/binds` with its live bind table and fails when Hyprland is
+# unreachable. `omarchy-menu-keybindings --print` cannot be the source: when
+# its dynamic query dies it still exits 0 with only its static entries, which
+# reads as "every other chord is free".
 #
-# The socket alone is not complete: Hyprland 0.56 reports `key: ""` for the
-# 59 binds its text mode spells `SUPER + code:10`, so chords named by
-# keycode are invisible in JSON and their keycodes are not exposed either.
-# --print resolves those against the active keymap, so it is merged in - but
-# only to *add* chords, and only once the socket has already answered. A
-# short --print can then subtract from the table; it can never turn an
-# occupied chord into a free one.
+# The socket is incomplete too: Hyprland 0.56 reports `key: ""` for binds by
+# keycode (`SUPER + code:10`) and does not expose the keycode. --print
+# resolves those against the active keymap, so it is merged in, but only to
+# add chords and only after the socket answered: a short --print can never
+# turn an occupied chord into a free one.
 HYPR_SOCKET_NAME = ".socket.sock"
 HYPR_BINDS_BYTES = 4 * 1024 * 1024
 HYPR_BINDS_DEADLINE = 2.0
-# Hyprland's modmask bits for the modifiers a chord here can name.
 HYPR_MODMASK = ((1, "SHIFT"), (4, "CTRL"), (8, "ALT"), (64, "SUPER"))
 BINDINGS_PRINT_BYTES = 64 * 1024
 BINDINGS_PRINT_DEADLINE = 3.0
@@ -259,9 +246,7 @@ MARK_START = '-- >>> spotlight setup tour (managed; rerun via "Run Setup Tour") 
 MARK_END = "-- <<< spotlight setup tour <<<"
 DISABLED_PREFIX = "-- spotlight-tour:disabled "
 TOGGLE_CMD = "omarchy-shell shell toggle io.github.maajix.spotlight '{}'"
-# A live line binding the bare Spotlight toggle; group 1 is the chord
-# literal. A bind carrying a query payload is a different shortcut and is
-# left alone.
+# A bind carrying a query payload is a different shortcut and is left alone.
 TOGGLE_RE = re.compile(
     r'''^\s*o\.bind\(\s*(?P<chord_quote>["'])(?P<chord>[^"']+)(?P=chord_quote)\s*,.*?'''
     r'''(?P<command_quote>["'])omarchy-shell shell toggle io\.github\.maajix\.spotlight'''
@@ -270,15 +255,13 @@ UNBIND_RE = re.compile(r'''^\s*hl\.unbind\(\s*["']([^"']+)["']\s*\)''')
 CHORD_MODS = ("SUPER", "CTRL", "ALT", "SHIFT")
 CHORD_ALIASES = {"WIN": "SUPER", "LOGO": "SUPER", "MOD4": "SUPER",
                  "CONTROL": "CTRL", "MOD1": "ALT"}
-# Canonical chord as written into bindings.lua: modifiers in CHORD_MODS
-# order, then exactly one key.
+# Only the canonical form, as written into bindings.lua.
 CHORD_RE = re.compile(
     r"^(?:SUPER \+ )?(?:CTRL \+ )?(?:ALT \+ )?(?:SHIFT \+ )?"
     r"(?:[A-Z0-9]|SPACE|RETURN|TAB|F(?:[1-9]|1[0-2])|UP|DOWN|LEFT|RIGHT|BACKSPACE|DELETE|PRINT)$")
 
-# The packaged list of desktop ids Omarchy keeps out of its own launcher.
-# It lives under /usr/share, so it is the one read that is not ours: root
-# owns it, and root is the only other owner any read here will accept.
+# Omarchy's packaged launcher hide list lives under /usr/share, so root owns
+# it: root is the only owner besides us that any read here accepts.
 OMARCHY_FALLBACK_PATH = "/usr/share/omarchy"
 HIDES_PARTS = ("default", "omarchy")
 HIDES_NAME = "launcher.hides"
@@ -287,10 +270,8 @@ HIDES_COUNT = 400
 HIDES_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 SYSTEM_OWNERS = (0, EUID)
 
-# The real Omarchy root-menu tree (JSONC: default + a user-writable
-# extension, merged the same way Menu.qml's own MenuModel.js does - later
-# entries override earlier fields, not whole entries). Read-only: nothing
-# here is ever written back.
+# Default plus the user's extension, merged like Menu.qml's MenuModel.js:
+# later entries override fields, not whole entries. Never written back.
 MENU_PARTS = ("default", "omarchy")
 MENU_NAME = "omarchy-menu.jsonc"
 MENU_USER_PARTS = (".config", "omarchy", "extensions")
@@ -301,111 +282,60 @@ DOCKER_DB_MENU_ID = "install.development.docker-dbs"
 DOCKER_DB_INSTALL_ARGV = [
     "omarchy-launch-floating-terminal-with-presentation", "omarchy-install-docker-dbs"
 ]
-# Known collisions with lib/Commands.js's own curated entries, found by
-# review, not by construction (no general dedup pass exists - a title match
-# alone cannot tell "same command, different label" from "different command,
-# same label"). learn.keybindings duplicates the curated `keys` row exactly;
-# trigger.screensaver is worse than a duplicate - it *toggles* an active
-# screensaver off, while the curated row *starts* one, so the same title
-# would mean opposite things depending on which row a user happened to
-# click. Extend this list as more surface; it is not a promise of
-# completeness.
-# trigger.toggle.screensaver, not trigger.screensaver - found by review, a
-# typo'd id here means the skip is a no-op (the tautological form of "not
-# in this list" that a test asserting against the list itself cannot catch:
-# it passes for a nonexistent id just as easily as for a real one). Verify
-# skip decisions against the emitted title set, not against this list.
-# setup.keybindings is included for the same collision reason but a
-# different resolution (see its own comment at the callsite) - it survives
-# the curated `keys` row's title but does something different (edits
-# bindings.lua rather than viewing keybindings), so it is dropped rather
-# than mislabeled.
+# Collisions with lib/Commands.js's curated rows, listed by hand because a
+# title match cannot tell "same command, different label" from "different
+# command, same label"; the list is not complete.
+#   learn.keybindings duplicates the curated `keys` row.
+#   trigger.toggle.screensaver turns an active screensaver off; the curated
+#     row with its title starts one.
+#   setup.keybindings edits bindings.lua under the title of `keys`, which
+#     only views keybindings.
+# A typo'd id silently skips nothing, so verify against the emitted titles.
 MENU_SKIP_IDS = ("learn.keybindings", "trigger.toggle.screensaver", "setup.keybindings")
-# Only omarchy's own wrapped commands - the same posture Commands.js already
-# committed to (its own comment: no Suspend row, because a bare `systemctl
-# suspend` would cost the marketplace listing its automatic Verified status).
-# Pulling the menu tree in wholesale would silently reintroduce exactly that
-# without this gate: the tree's own system.suspend/system.hibernate entries
-# call `systemctl` directly. (In practice system.* is excluded above anyway -
-# Commands.js already curates that whole subtree by hand - but the gate holds
-# even if that changes.)
+# Only Omarchy's own wrapped commands, as in Commands.js: a bare `systemctl
+# suspend` (which the tree's system.* entries call) would cost the
+# marketplace listing its automatic Verified status. system.* is skipped
+# anyway; this gate still holds if that changes.
 MENU_ACTION_PREFIX = "omarchy-"
 MENU_ARGV_TOKENS = 12
 MENU_ARGV_CHARS = 512
 MENU_LABEL_CHARS = 200
 MENU_BREADCRUMB_DEPTH = 6
-# Each ancestor label is clamped before joining into a subtitle - a leaf's
-# own label is bounded by MENU_LABEL_CHARS, but an *ancestor* label, shared
-# by every one of its descendants, was not bounded at all: found by review,
-# a single oversized ancestor label (real risk only via the user's own
-# extension file, but still real) multiplies across every child under it and
-# can blow well past the JSON budget below on its own.
+# An ancestor label repeats in every descendant's subtitle, so one oversized
+# label (possible through the user's extension file) multiplies past the
+# JSON budget below.
 MENU_BREADCRUMB_LABEL_CHARS = 60
 MENU_PKG_LIST_DEADLINE = 2.0
 MENU_PKG_LIST_BYTES = 512 * 1024
-# Same reasoning as bin/spotlight-helper's file-search budget (see
-# FILES_JSON_BUDGET_CHARS): row count alone does not bound serialized JSON
-# size, and Spotlight.qml rejects the whole reply above maxHelperPayloadChars
-# (524288) - found by review, a single very long ancestor label (see
-# MENU_BREADCRUMB_LABEL_CHARS above) was enough to build a 400-item reply
-# past that ceiling from a 22 KB source file. This stops row-building on
-# real (not estimated) JSON size directly; margin reasoning matches
-# FILES_JSON_BUDGET_CHARS's comment (Python len() vs JS String.length).
+# Same reasoning and margin as FILES_JSON_BUDGET_CHARS: one very long
+# ancestor label built a 400-item reply past maxHelperPayloadChars from a
+# 22 KB source file.
 MENU_JSON_BUDGET_CHARS = 200000
-# Shell metacharacters that only mean anything when they appear outside of
-# any quoting - found by review (round 2), rejecting them unconditionally
-# (a plain regex over the raw string, run before tokenising) meant a
-# perfectly literal, harmless value inside quotes - a URL query string like
-# 'https://x/?a=1&b=2' - silently vanished from the catalogue too, the same
-# false-negative failure this module otherwise goes out of its way to
-# avoid. ';'/'<'/'>'/newline/backslash/backtick are rejected the same way,
-# even though real Bash would also reject some of these unquoted forms
-# outright - the point here is never to guess at shell semantics, so an
-# unquoted occurrence of any of them is treated as "this needs a real
-# shell" rather than parsed further.
+# Rejected only outside quotes: quoted, they are literal (a URL query like
+# 'https://x/?a=1&b=2'), and rejecting them there dropped harmless entries.
+# Shell semantics are never guessed: an unquoted one means "needs a real
+# shell".
 MENU_UNQUOTED_REJECT_CHARS = frozenset("|&;()<>`\\*?{}[]#\n")
-# Bash's own default word separators (IFS), not Python's broader isspace() -
-# found by review, isspace() is also true for \r/\v/\f, which Bash treats as
-# ordinary characters *inside* a word, not separators; using it here split
-# one argument into two on any of those three, the same class of bug as the
-# \n-consumed-by-isspace() regression, just narrower (an escape a real
-# extension author would have to write on purpose, not something a CRLF
-# line ending in the JSON source could ever trigger - the \r there sits
-# outside the parsed string value).
+# Bash's default IFS, not isspace(): Bash keeps \r, \v and \f inside a word,
+# and splitting on them turned one argument into two.
 MENU_WORD_SEP = " \t"
-# Reserved words are only shell syntax in command position, but this module
-# does not track command position - rejecting them as bare, wholly-unquoted
-# tokens (never inside quotes, where they are ordinary literal arguments)
-# is the conservative stand-in used instead.
+# Reserved words are syntax only in command position, which is not tracked
+# here; rejecting them as bare unquoted tokens is the conservative stand-in.
 MENU_SHELL_KEYWORDS = frozenset({"if", "then", "elif", "fi"})
-# A '$' only starts a real expansion when followed by something that could
-# begin one (a name, `{`, `(`, or a Bash special parameter) - anything else
-# right after it (end of string, a closing quote, punctuation) is a literal
-# dollar sign in real Bash too. Needed to correctly handle the quote-
-# concatenation trick found by review: `'$'HOME/a` is a single-quoted
-# literal `$` immediately followed by unquoted `HOME/a` (no `$` in front of
-# it, so no expansion) - Bash's own word-joining rule glues these into one
-# token, `$HOME/a`, entirely literal. A naive "does the joined token
-# contain $HOME" check (this module's previous approach) cannot tell that
-# apart from a real `$HOME` reference and expanded it wrongly.
+# A '$' starts an expansion only before one of these; otherwise Bash keeps it
+# literal too. So `'$'HOME/a` (a quoted literal `$` glued to unquoted
+# `HOME/a`) stays literal although the joined token reads `$HOME/a`.
 MENU_DOLLAR_EXPANSION_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_{(@*#?$!-0123456789"
 )
 MENU_WHEN_PKG_RE = re.compile(r"^(!\s*)?omarchy-pkg-present\s+(\S+)$")
 MENU_WHEN_CMD_RE = re.compile(r"^(!\s*)?omarchy-cmd-present\s+(\S+)$")
-# The path may be quoted the normal Bash way (`[[ -d "$HOME/foo" ]]`, or,
-# for a path containing a space, has to be) - found by review, treating the
-# quotes as part of the path made every quoted condition evaluate as though
-# the path did not exist; matched as two alternatives (quoted allows spaces,
-# unquoted does not) rather than one pattern, since a real entry in the
-# shipped tree quotes a path with a space in it. Group 3 is the quote
-# character itself (or None if unquoted) - _menu_when_allows uses it to
-# decide whether $HOME/~ inside the path may be expanded at all.
+# A shipped entry quotes a path with a space (`[[ -d "$HOME/my dir" ]]`), so
+# quotes delimit the path rather than belong to it. Group 3 is the quote
+# character or None: _menu_when_allows expands $HOME/~ according to it.
 MENU_WHEN_PATH_RE = re.compile(r'^\[\[\s*(!\s*)?-([df])\s+(?:(["\'])(.*?)\3|(\S+))\s*\]\]$')
-# $HOME must end at a word boundary - found by review, a plain substring
-# replace turned $HOMEDIR (a different, unrelated variable name that merely
-# starts with the same four letters) into a fabricated path instead of
-# being left as an unresolved $ and rejected.
+# Word boundary, so $HOMEDIR stays an unresolved $ and is rejected instead
+# of becoming a fabricated path.
 MENU_HOME_VAR_RE = re.compile(r"\$HOME\b")
 
 
@@ -438,7 +368,6 @@ def home_fd():
 
 
 def dir_at(parent, name, create=False):
-    """Open `name` under `parent` as a verified directory descriptor."""
     if create:
         try:
             os.mkdir(name, 0o700, dir_fd=parent)
@@ -456,7 +385,6 @@ def dir_at(parent, name, create=False):
 
 
 def walk(parts, create=False):
-    """Resolve a chain of directory names below $HOME, one descriptor at a time."""
     fd = home_fd()
     try:
         for part in parts:
@@ -470,13 +398,8 @@ def walk(parts, create=False):
 
 
 def system_dir(path):
-    """Open an absolute system directory, verifying every component in turn.
-
-    Same walk as walk(), one descriptor per component so no ancestor can be
-    swapped between the check and the use, with root allowed as an owner
-    alongside us. Nothing outside Omarchy's own install prefix is read this
-    way, and nothing read this way is ever written.
-    """
+    """Only Omarchy's install prefix is read this way, and nothing read this
+    way is ever written."""
     if not path.startswith("/"):
         raise Denied("system path is not absolute")
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -496,7 +419,6 @@ def system_dir(path):
 
 
 def read_file(dirfd, name, cap, owners=(EUID,)):
-    """Read at most `cap` bytes from a regular file we own, never following a symlink."""
     try:
         # O_NONBLOCK so a FIFO planted at this name cannot block the open
         # itself; the S_ISREG check below then rejects it outright.
@@ -545,7 +467,7 @@ def read_json(dirfd, name, cap, fallback):
 
 
 def lock_at(dirfd, name, blocking=True):
-    """An exclusive advisory lock on a regular file we own. Never truncates."""
+    # Never truncates: a lock opened on an existing file must not empty it.
     fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600, dir_fd=dirfd)
     try:
@@ -559,8 +481,13 @@ def lock_at(dirfd, name, blocking=True):
     return fd
 
 
+def _write_all(fd, payload):
+    view = memoryview(payload)
+    while view:
+        view = view[os.write(fd, view):]
+
+
 def write_atomic(dirfd, name, payload, mode=0o600):
-    """Publish `payload` at `name` by renaming a private temp, dir-fd-relatively."""
     tmp = ".%s.tmp.%d" % (name, os.getpid())
     try:
         os.unlink(tmp, dir_fd=dirfd)
@@ -569,9 +496,7 @@ def write_atomic(dirfd, name, payload, mode=0o600):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600, dir_fd=dirfd)
     try:
-        view = memoryview(payload)
-        while view:
-            view = view[os.write(fd, view):]
+        _write_all(fd, payload)
         os.fchmod(fd, mode)
         os.fsync(fd)
     finally:
@@ -588,7 +513,6 @@ def write_atomic(dirfd, name, payload, mode=0o600):
 
 
 def write_new(dirfd, name, payload):
-    """Create one private regular file without replacing an existing name."""
     try:
         fd = os.open(name,
                      os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -597,9 +521,7 @@ def write_new(dirfd, name, payload):
         read_file(dirfd, name, SETTINGS_BYTES)
         return False
     try:
-        view = memoryview(payload)
-        while view:
-            view = view[os.write(fd, view):]
+        _write_all(fd, payload)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -610,21 +532,18 @@ def write_new(dirfd, name, payload):
 # ------------------------------------------------------------ subprocesses
 def run_bounded(argv, cap, deadline, stdin_bytes=None, want_status=False, on_line=None,
                 merge_stderr=False):
-    """Run `argv`, returning at most `cap` bytes of stdout within `deadline`.
+    """Reaching `cap` or `deadline` is not an error: the caller works with
+    the bounded prefix.
 
-    The child gets its own session, so the deadline tears down the whole
-    process group rather than just the leader — an `fd` descendant cannot
-    outlive the call. Reaching either bound is not
-    an error: the caller works with the bounded prefix.
+    The child gets its own session so the teardown reaches the whole process
+    group: an `fd` descendant cannot outlive the call.
 
-    `want_status` adds the child's exit status to the tuple. A caller that
-    reads absence in the output as a fact about the world needs it: a
-    command that runs and fails writes nothing, which is indistinguishable
-    from a command that ran and found nothing. None means it never exited
-    on its own and the teardown took it.
+    `want_status` matters to callers that read absence as a fact: a command
+    that fails writes nothing, just like one that found nothing. None means
+    the teardown took it.
 
-    `merge_stderr` reads the child's stderr into the same bounded stream,
-    for commands such as `docker logs` that relay a program's stderr there.
+    `merge_stderr` is for commands such as `docker logs` that relay a
+    program's stderr.
     """
     global ACTIVE_PROC
     end = time.monotonic() + deadline
@@ -719,7 +638,6 @@ def run_bounded(argv, cap, deadline, stdin_bytes=None, want_status=False, on_lin
 
 
 def _reap(proc):
-    """TERM the whole process group, then KILL it, then wait. Never leaves a child."""
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -966,13 +884,8 @@ def path_fingerprint(path):
 
 # ------------------------------------------------------------- omarchy menu
 def _menu_strip_jsonc(raw):
-    """JSONC -> JSON: line comments and trailing commas, nothing else.
-
-    Same two transformations as MenuModel.js's own stripJsonc, so a file the
-    real menu accepts parses here the same way - not the identical regexes
-    (this one keeps the trailing newline the JS version consumes), just the
-    same net effect on any real menu file.
-    """
+    """Same net effect as MenuModel.js's stripJsonc, so a file the real menu
+    accepts parses the same here."""
     text = raw.decode("utf-8", "replace") if raw is not None else ""
     text = re.sub(r"^[ \t]*//[^\n]*$", "", text, flags=re.M)
     text = re.sub(r",(\s*[}\]])", r"\1", text)
@@ -980,20 +893,13 @@ def _menu_strip_jsonc(raw):
 
 
 def _menu_normalize_item(item_id, entry):
-    """Same normalization MenuModel.js's own normalizeItem does, applied per
-    source, before merging with the other one - not after.
+    """Mirrors MenuModel.js's normalizeItem, applied per source before the
+    merge, not after.
 
-    Every recognised field is always present here (empty string/list when
-    the source did not set it), which is what makes the merge in
-    _menu_merge correct: an extension entry that reuses an id to turn an
-    action into a link (sets `target`, does not repeat `action`) has to
-    actually clear the inherited action, not just add `target` next to it.
-    Found by review: merging un-normalized dicts kept the old action alive
-    under the new label, because a field simply absent from the override
-    never overwrote the default's value for that field. `kind` is computed
-    here, per source, for the same reason `action`/`target` are - it is
-    itself just another field that the later source's own normalization
-    overwrites on merge, exactly matching what the real menu does.
+    Every recognised field is always present (empty when unset), so an
+    extension entry that reuses an id to turn an action into a link (sets
+    `target` only) clears the inherited action instead of keeping it alive
+    under the new label. `kind` is per source for the same reason.
     """
     aliases = entry.get("aliases")
     if isinstance(aliases, list):
@@ -1030,9 +936,6 @@ def _menu_normalize_item(item_id, entry):
 
 
 def _menu_parse_items(raw):
-    """Raw JSONC bytes -> {id: normalized-entry-dict}. Never raises; bad
-    input is empty.
-    """
     text = _menu_strip_jsonc(raw)
     if not text.strip():
         return {}
@@ -1061,11 +964,8 @@ def _menu_read_default():
 
 
 def _menu_read_user():
-    """The user's own extension file. Its directory is allowed not to exist
-    yet - most users never touch this - which is not the same failure as a
-    directory that exists but fails ownership/permission checks, so only the
-    former is swallowed here.
-    """
+    """A missing extension directory is normal; one that fails its ownership
+    or permission checks still raises."""
     try:
         fd = walk(list(MENU_USER_PARTS))
     except FileNotFoundError:
@@ -1077,10 +977,8 @@ def _menu_read_user():
 
 
 def _menu_merge(default_items, user_items):
-    """Field-by-field merge, later source wins - same semantics as
-    MenuModel.js's mergeMenuSources: reusing an id extends/overrides it, it
-    does not replace it outright.
-    """
+    """Mirrors MenuModel.js's mergeMenuSources: a reused id overrides fields,
+    not the whole entry."""
     merged = {}
     order = []
     for source in (default_items, user_items):
@@ -1098,14 +996,9 @@ def _menu_title(label, argv):
 
 
 def _menu_breadcrumb(item_id, merged):
-    """Ancestor labels, root-to-parent, joined for a subtitle - `Style ›
-    Font` rather than a bare `Font`, since dozens of leaves share generic
-    labels (`Default`, `Theme`, `Chrome`) that only their place in the tree
-    disambiguates. Each ancestor label is clamped on its own - unlike a
-    leaf's own label, an ancestor's is shared by every descendant under it,
-    so one oversized label found here multiplies across a whole subtree
-    rather than costing one row.
-    """
+    """`Style › Font` rather than a bare `Font`: dozens of leaves share
+    generic labels (`Default`, `Theme`, `Chrome`) that only their place in
+    the tree tells apart."""
     parts = []
     seen = set()
     current = merged.get(item_id, {}).get("parent", "")
@@ -1123,8 +1016,6 @@ def _menu_breadcrumb(item_id, merged):
 
 
 def _menu_dollar_home(action, i):
-    """True when action[i] starts a word-bounded `$HOME` - the only
-    variable this module ever expands."""
     if action[i:i + 5] != "$HOME":
         return False
     nxt = action[i + 5:i + 6]
@@ -1132,35 +1023,22 @@ def _menu_dollar_home(action, i):
 
 
 def _menu_dollar_is_literal(action, i):
-    """True when the '$' at action[i] cannot start a real Bash expansion -
-    nothing follows it that could ever begin one - so it is just a literal
-    dollar sign, exactly as real Bash would treat it, quoted or not."""
     nxt = action[i + 1:i + 2]
     return not nxt or nxt not in MENU_DOLLAR_EXPANSION_CHARS
 
 
 def _menu_tokenize(action):
-    """A minimal, quote-aware tokeniser standing in for a real shell lexer.
+    """Stands in for a shell lexer, tracking quote state per character.
 
-    Found by review across two rounds: neither a regex run over the raw
-    action string before tokenising, nor a per-token check run on shlex's
-    output afterwards, can correctly tell quoted (literal) text apart from
-    unquoted (meaningful) text - shlex.split discards quote type once it
-    hands back plain strings, and Bash's own quote-concatenation rule
-    (`'$'HOME` is one token made of a literal `$` plus unquoted `HOME`,
-    with no expansion) lets a single quoted character disguise the rest of
-    a token as unquoted to any check working from the outside in. This
-    walks the string exactly once, tracking real quote state per character,
-    so every substitution and rejection decision is made with that context
-    instead of a guess: $HOME expands inside double quotes and unquoted
-    text (real Bash's own rule), never inside single quotes; ~ expands only
-    at the true start of an unquoted word; and shell metacharacters/
-    keywords are rejected only where they appear outside of any quoting,
-    since that is the only place a real shell would ever treat them as
-    syntax rather than as literal text.
+    Neither a regex over the raw string nor checks on shlex.split output can
+    tell quoted (literal) text from unquoted text: shlex drops the quote
+    type, and `'$'HOME` lets one quoted character disguise the rest of a
+    token. Following Bash, $HOME expands unquoted and inside double quotes,
+    never inside single quotes; ~ only at the start of an unquoted word;
+    metacharacters and keywords are rejected only outside quotes.
 
-    Returns a list of argv tokens with $HOME/~ already resolved, or None if
-    the action needs real shell semantics this does not implement.
+    Returns argv with $HOME/~ resolved, or None when the action needs shell
+    semantics this does not implement.
     """
     home = os.environ.get("HOME", "")
     tokens = []
@@ -1198,14 +1076,9 @@ def _menu_tokenize(action):
             chars.append(c)
             i += 1
             continue
-        # unquoted - the reject-char check runs before the word-separator
-        # check, not after: \n is a real command separator in Bash, not a
-        # word separator, and found by review, checking it as a separator
-        # first let it fall through before the reject check ever ran,
-        # silently turning a two-command action into one command whose
-        # second line became a useless argv token instead of being rejected
-        # - byte-for-byte the same failure that reproved the very first
-        # round of this feature.
+        # Before the word-separator check: \n separates commands, not words,
+        # and splitting on it turned a two-command action into one command
+        # with a stray argument.
         if c in MENU_UNQUOTED_REJECT_CHARS:
             return None
         if c in MENU_WORD_SEP:
@@ -1230,14 +1103,9 @@ def _menu_tokenize(action):
             continue
         if c == "~":
             if at_token_start:
-                # Only the two forms this module actually implements: `~`
-                # alone (the whole word) or a `~/...` path. `~user`
-                # (another user's home), `~+` ($PWD) and `~-` ($OLDPWD) are
-                # real Bash tilde forms too - found by review, expanding any
-                # leading ~ unconditionally fabricated a path for these
-                # instead (`~+` became literally "$HOME+"). Reject rather
-                # than guess, the same policy already applied to every other
-                # unsupported construct in this function.
+                # Only `~` and `~/...`: `~user`, `~+` ($PWD) and `~-`
+                # ($OLDPWD) name other paths, and expanding them fabricated
+                # paths such as "$HOME+".
                 nxt = action[i + 1:i + 2]
                 if nxt == "" or nxt in MENU_WORD_SEP or nxt == "/":
                     chars.append(home)
@@ -1245,22 +1113,13 @@ def _menu_tokenize(action):
                     i += 1
                     continue
                 return None
-            # Bash also expands a tilde after the `=` (and `:`) of some
-            # assignment-shaped words: `x=~/a` becomes `x=$HOME/a`. This
-            # lexer does not track the full assignment grammar, so keeping
-            # such a tilde literal can silently change an argument. Reject
-            # every non-leading unquoted tilde rather than guessing whether
-            # Bash would expand it; quoted tildes remain ordinary literals.
+            # Bash also expands a tilde after the `=` or `:` of some
+            # assignment-shaped words (`x=~/a`). That grammar is not tracked,
+            # and keeping such a tilde literal would change the argument.
             return None
         if c == "$":
-            # $'...' (ANSI-C quoting) and $"..." (locale quoting) are real
-            # Bash constructs this module does not implement - found by
-            # review, treating the $ as a literal dollar sign here (as it
-            # correctly is inside already-open double quotes, where a `'`
-            # has no special meaning) accepted the action with the wrong
-            # argument instead of rejecting the construct: `$'abc'` means
-            # the single argument "abc" in Bash, not a literal "$" followed
-            # by a separately-quoted "abc".
+            # ANSI-C and locale quoting: `$'abc'` is the argument "abc", not
+            # a literal "$" followed by a quoted "abc".
             if action[i + 1:i + 2] in ("'", '"'):
                 return None
             if _menu_dollar_home(action, i):
@@ -1278,7 +1137,7 @@ def _menu_tokenize(action):
         at_token_start = False
         i += 1
     if quote is not None:
-        return None  # unterminated quote
+        return None
     if chars or token_quoted:
         tokens.append(("".join(chars), token_quoted))
     resolved = []
@@ -1290,11 +1149,8 @@ def _menu_tokenize(action):
 
 
 def _menu_resolve_argv(action):
-    """A config-supplied command line -> an argv vector, or None if it
-    can't be one without a real shell. Never returns something that was
-    not built by _menu_tokenize - no string is ever handed to a shell
-    here.
-    """
+    """No string is ever handed to a shell: argv comes only from
+    _menu_tokenize."""
     action = str(action or "").strip()
     if not action:
         return None
@@ -1313,16 +1169,8 @@ _INSTALLED_PACKAGES = "unread"
 
 
 def _menu_installed_packages():
-    """`pacman -Qq` once per process, cached - answers every `omarchy-pkg-
-    present` check in `when` without a subprocess per entry.
-
-    Returns None, not a partial set, if the listing was truncated: a package
-    past the cut would silently read as "not installed" (or "installed", if
-    the condition is negated) with no error and no visible sign the answer
-    is wrong - exactly the false-negative-hides-a-feature failure the rest
-    of this module is written to avoid. 25x headroom on this machine today
-    (~21 KB against a 512 KB cap), but the check costs nothing to keep.
-    """
+    """None, not a partial set, when the listing was truncated: a package
+    past the cut would silently read as not installed."""
     global _INSTALLED_PACKAGES
     if _INSTALLED_PACKAGES != "unread":
         return _INSTALLED_PACKAGES
@@ -1332,14 +1180,9 @@ def _menu_installed_packages():
 
 
 def _menu_when_allows(when):
-    """Only a handful of declarative `when` shapes are answered here - a
-    package or command present, a path existing - each resolved without a
-    shell (a package-name lookup, a PATH search, a stat). Every other shape
-    (hardware probes, `compgen`, arbitrary shell) is left showing rather
-    than hidden: a row nobody's hardware can use is a dead click, a row that
-    silently disappeared is a feature the user cannot find and cannot know
-    why - worse in a launcher.
-    """
+    """Only shapes answerable without a shell are evaluated. Any other shape
+    (hardware probes, `compgen`, arbitrary shell) keeps the row: a dead
+    click beats a feature that silently disappears."""
     when = str(when or "").strip()
     if not when:
         return True
@@ -1362,12 +1205,8 @@ def _menu_when_allows(when):
         negate, kind, quote_char = m.group(1), m.group(2), m.group(3)
         path = m.group(4) if quote_char else m.group(5)
         home = os.environ.get("HOME", "")
-        # $HOME expands inside double quotes and unquoted text, never
-        # inside single quotes; ~ never expands under any quoting, only
-        # unquoted - found by review, the previous version expanded both
-        # regardless of which quote (if any) wrapped the path, so
-        # `[[ ! -d '$HOME' ]]` (meant literally) silently tested the real
-        # home directory instead of the string "$HOME".
+        # Bash quoting: $HOME expands unless single-quoted, ~ only unquoted,
+        # so `[[ ! -d '$HOME' ]]` tests the literal string.
         if quote_char != "'":
             if home:
                 path = MENU_HOME_VAR_RE.sub(home, path)
@@ -1380,18 +1219,13 @@ def _menu_when_allows(when):
 
 
 def _menu_commands(confirmed_installs=False):
-    """The real Omarchy root-menu tree, projected into the same row shape
-    Commands.js already emits - Spotlight.qml's dispatch does not need to
-    know these came from a different source. install.*/remove.* (package
-    management, not what a launcher's fuzzy search is for, and the single
-    largest source of `when` conditions) and system.* (already curated by
-    hand in Commands.js, confirmation prompts included) are excluded by
-    subtree, with a confirmed exception for Docker DB. MENU_SKIP_IDS excludes
-    specific known collisions with that same
-    curated catalogue; a `provider` entry pulls its rows from a runtime
-    function/command rather than static data and is excluded rather than
-    guessed at; an `action` this cannot turn into a plain argv vector is
-    excluded rather than run through a shell.
+    """Rows in Commands.js's shape, so Spotlight.qml dispatches them alike.
+
+    Excluded rather than guessed at: install.*/remove.* (package management,
+    and most `when` conditions) except the confirmed Docker DB install;
+    system.* (curated with confirmations in Commands.js); MENU_SKIP_IDS;
+    `provider` entries, whose rows come from runtime code; and any action
+    that is not a plain argv.
     """
     default_items = _menu_parse_items(_menu_read_default())
     user_items = _menu_parse_items(_menu_read_user())
@@ -1409,9 +1243,8 @@ def _menu_commands(confirmed_installs=False):
         if item_id in MENU_SKIP_IDS:
             continue
         entry = merged[item_id]
-        # kind, not a bare truthy `action` check: both are set together by
-        # the same source's normalization, so this is the field the merge
-        # above actually promises is in sync with the rest of the entry.
+        # kind, not a truthy `action`: the merge keeps kind in sync with
+        # the entry because each source's normalization sets both.
         if entry.get("kind") != "action":
             continue
         if entry.get("provider"):
@@ -1436,10 +1269,6 @@ def _menu_commands(confirmed_installs=False):
         }
         if docker_db:
             row["confirm"] = True
-        # Real serialized size, not a row count, is what actually has to
-        # stay under Spotlight.qml's maxHelperPayloadChars - see
-        # MENU_JSON_BUDGET_CHARS. A single very long ancestor label was
-        # enough to build an oversized reply well under MENU_MAX_ITEMS.
         row_chars = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
         if rows and json_chars + row_chars > MENU_JSON_BUDGET_CHARS:
             break
@@ -1450,7 +1279,6 @@ def _menu_commands(confirmed_installs=False):
 
 # ---------------------------------------------------------------- commands
 def ai_catalogs():
-    """Project the installed CLIs' local model catalogs into bounded picker data."""
     catalogs = {"claude": [], "codex": []}
     try:
         fd = walk([".codex"])
@@ -1548,9 +1376,7 @@ def cmd_reset_usage():
 
 
 def cmd_read_hides():
-    """The desktop ids Omarchy keeps out of its own launcher.
-
-    Omarchy's AppLibrary filters these before it hands a list to the menu.
+    """Omarchy's AppLibrary filters these before it hands a list to the menu.
     When the shell withholds that library, Spotlight builds the list itself
     and has to apply the same filter, or it shows a page of entries the menu
     has always hidden.
@@ -1795,10 +1621,9 @@ def cmd_copy_text(argv):
 
 
 def cmd_write_prefill(argv):
-    """Hand a command to spotlight-prefill.bash through a private file.
-
-    A terminal keeps its argv for its whole lifetime, where other local
-    accounts could read it; this file is 0600 and the script deletes it.
+    """A terminal keeps its argv for its whole lifetime, where other local
+    accounts could read it; this file is 0600 and spotlight-prefill.bash
+    deletes it.
     """
     if argv:
         raise Denied("write-prefill reads the text from stdin")
@@ -1842,9 +1667,8 @@ def cmd_reminders():
 
 
 # ------------------------------------------------------------ toggle states
-# Omarchy keeps most toggles as a flag file, and most of those flags record the
-# *off* state (`bar-off`), so which way the file reads is part of the table.
-# state id -> (path relative to $HOME, does the file existing mean "on")
+# Most Omarchy toggle flags record the *off* state (`bar-off`), so each entry
+# also says whether the file existing means "on".
 TOGGLE_FLAGS = {
     "idle":         (".local/state/omarchy/indicators/stay-awake", True),
     "bar":          (".local/state/omarchy/toggles/bar-off", False),
@@ -1956,7 +1780,6 @@ def _probe_speaker():
                       lambda t: _tri(t, "mute: no", "mute: yes"))
 
 
-# state id -> a probe that answers True, False, or None for "cannot tell"
 TOGGLE_PROBES = {
     "bluetooth":  _cmd_probe(["rfkill", "--noheadings", "--output", "TYPE,SOFT"], _probe_bluetooth),
     "wifi":       _cmd_probe(["nmcli", "radio", "wifi"], lambda t: _tri(t, "enabled", "disabled")),
@@ -1992,7 +1815,6 @@ def cmd_toggle_states():
 
 
 def fetch_json(url, cap, deadline):
-    """Fetch bounded JSON without following redirects."""
     from http.client import HTTPException
     from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -2030,8 +1852,6 @@ def cmd_suggest(argv):
     # The endpoint is built here rather than passed in, so nothing upstream can
     # steer the request at a different host. urllib keeps this feature inside
     # Python's standard library; a stock install does not need curl.
-    from urllib.parse import quote
-
     endpoint = ("https://kagi.com/api/autosuggest?q=" if engine == "kagi" else
                 "https://suggestqueries.google.com/complete/search?client=firefox&hl=en&q=")
     url = endpoint + quote(query, safe="")
@@ -2054,7 +1874,6 @@ def cmd_suggest(argv):
 
 
 def currency_record(value, now, base=None, quote=None):
-    """Project a cache/API record, rejecting invalid dates, rates and pairs."""
     if not isinstance(value, dict):
         return None
     for field, expected in (("base", base), ("quote", quote)):
@@ -2114,7 +1933,7 @@ def currency_cached(base, quote, now):
 
 
 def currency_store(record):
-    """Merge under a nonblocking lock; persistence must never delay an answer."""
+    """Nonblocking lock: persistence must never delay an answer."""
     fd = lock = None
     try:
         fd = _currency_cache_dir(create=True)
@@ -2137,16 +1956,25 @@ def currency_store(record):
             os.close(fd)
 
 
-def currency_fetch(base, quote):
-    def expired(_signum, _frame):
-        raise TimeoutError("currency lookup deadline exceeded")
-
+@contextmanager
+def _wall_clock_deadline(seconds, message):
     # Socket timeouts alone restart between reads. This deadline also bounds
     # connect, TLS and a server that trickles bytes. libc DNS resolution may
     # still run until the resolver's own timeout before Python handles SIGALRM.
+    def expired(_signum, _frame):
+        raise TimeoutError(message)
+
     previous = signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, CURRENCY_DEADLINE)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def currency_fetch(base, quote):
+    with _wall_clock_deadline(CURRENCY_DEADLINE, "currency lookup deadline exceeded"):
         url = "https://api.frankfurter.dev/v2/rate/" + base.lower() + "/" + quote.lower()
         value = fetch_json(url, CURRENCY_BYTES, CURRENCY_DEADLINE)
         now = time.time()
@@ -2156,9 +1984,6 @@ def currency_fetch(base, quote):
         if record is None:
             raise Denied("invalid currency response")
         return record
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def cmd_currency_rate(argv):
@@ -2196,13 +2021,8 @@ def cmd_currency_rate(argv):
 
 
 def currency_fetch_many(base, quotes):
-    def expired(_signum, _frame):
-        raise TimeoutError("currency lookup deadline exceeded")
-
-    # Same deadline as currency_fetch; one request answers the whole list.
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, CURRENCY_DEADLINE)
-    try:
+    # One request answers the whole list, so a single deadline covers it.
+    with _wall_clock_deadline(CURRENCY_DEADLINE, "currency lookup deadline exceeded"):
         url = ("https://api.frankfurter.dev/v2/rates?base=" + base
                + "&quotes=" + ",".join(quotes))
         value = fetch_json(url, CURRENCY_BYTES, CURRENCY_DEADLINE)
@@ -2217,19 +2037,9 @@ def currency_fetch_many(base, quotes):
             if record and record["quote"] in quotes:
                 records[record["quote"]] = record
         return records
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def cmd_currency_rates(argv):
-    """Rates from one base to a short list of quotes, for the preview pane.
-
-    Fresh cache entries are reused; everything else is fetched in a single
-    request and written back to the same cache `currency-rate` reads. A quote
-    the network cannot answer falls back to its stale cache entry, or is left
-    out of the reply.
-    """
     cached_only = len(argv) == 3 and argv[0] == "--cached-only"
     args = argv[1:] if cached_only else argv
     if len(args) != 2 or not CURRENCY_CODE_RE.fullmatch(args[0]):
@@ -2278,17 +2088,10 @@ def cmd_files(argv):
         return
     os.close(probe)
 
-    # A query like "PMJ XLS" is two terms a user expects ANDed together (one
-    # for the name, one for the extension), not one literal substring — `fd`
-    # takes the first positional pattern plus any number of --and patterns,
-    # so the split lands directly on its own multi-pattern support (fd >= 9.0).
-    #
-    # --ignore-case overrides fd's own smart-case, under which a term typed
-    # in caps (an extension, an acronym) would otherwise force case-sensitive
-    # matching on that one term and silently drop real hits — "XLS" not
-    # matching ".xlsx" is what a user actually typing this feature hits.
-    # Spotlight, the target this plugin models itself on, is not case
-    # sensitive either.
+    # "PMJ XLS" is two terms ANDed (name and extension), not one substring;
+    # fd >= 9.0 takes one pattern plus any number of --and patterns.
+    # --ignore-case overrides fd's smart-case, under which a term typed in caps
+    # matches case-sensitively and "XLS" would miss ".xlsx".
     terms = pattern.split()[:FILES_MAX_TERMS]
     fd_argv = ["fd", "--hidden", "--follow", "--one-file-system", "--ignore-case",
                "--print0", "--exclude", ".git", "--exclude", "node_modules",
@@ -2325,12 +2128,9 @@ def cmd_files(argv):
         dirname = path[:slash] if slash > 0 else "/"
         row = {"id": path_fingerprint(path), "path": path, "name": name,
                "dir": dirname, "isDir": is_dir}
-        # The real serialized size, not an estimate from raw string lengths:
-        # a control character (legal in a Linux filename, not rejected
-        # above) expands to a 6-char \uXXXX escape in JSON regardless of
-        # ensure_ascii, which a flat "len(path) + overhead" guess does not
-        # see coming - confirmed able to blow past FILES_JSON_BUDGET_CHARS
-        # on an ASCII-length estimate alone.
+        # The real JSON size, not a length estimate: a control character
+        # (legal in a filename) becomes a 6-char \uXXXX escape even with
+        # ensure_ascii=False.
         row_chars = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
         if rows and json_chars + row_chars > FILES_JSON_BUDGET_CHARS:
             break
@@ -2356,7 +2156,6 @@ def _preview_secret_path(path):
 
 
 def _preview_needs_reveal(path):
-    """Dotfiles, dot-directories and credential-looking names wait for Ctrl+R."""
     if any(part.startswith(".") and part not in (".", "..") for part in path.split("/")):
         return True
     name = os.path.basename(path).lower()
@@ -2398,9 +2197,7 @@ def _preview_thumbnail(source):
 
 
 def cmd_preview_file(argv, browse=False, reveal=False):
-    """Metadata plus a bounded look inside one file or folder.
-
-    A hidden path shows metadata and a file identity. An explicit reveal
+    """A hidden path shows metadata and a file identity. An explicit reveal
     must supply that identity. Secret denylist paths stay hidden either way.
     """
     if len(argv) != (2 if reveal else 1):
@@ -2438,7 +2235,6 @@ def cmd_preview_file(argv, browse=False, reveal=False):
             emit(dict(out, kind="hidden", description="Folder" if folder else mime or "Hidden file",
                       revealIdentity=_preview_file_identity(path, opened_path, info)))
             return
-        # Open the pinned object for I/O through its descriptor.
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
         fd = os.open(pointer, flags | (os.O_DIRECTORY if folder else 0))
         try:
@@ -2537,7 +2333,6 @@ def cmd_clipboard_preview(argv):
     excerpt = excerpt[:PREVIEW_CLIP_CHARS]
     emit({"text": excerpt, "chars": len(text), "lines": text.count("\n") + 1,
           "truncated": len(excerpt) < len(text)})
-
 
 
 def _preview_process(pid):
@@ -3088,10 +2883,9 @@ JAM_ID_RE = re.compile(r"[A-Za-z0-9]{8,64}")
 
 
 def jam_follow(url, deadline):
-    """Follow a Spotify short-link redirect chain by hand: only the Location
-    header is ever read, never a body, and every hop must stay on a known
-    Spotify host so a crafted link cannot bounce the helper at an arbitrary
-    server. Returns the final URL."""
+    """Only the Location header is ever read, never a body, and every hop
+    must stay on a known Spotify host so a crafted link cannot bounce the
+    helper at an arbitrary server."""
     from http.client import HTTPException
     from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -3124,9 +2918,7 @@ def jam_follow(url, deadline):
 
 
 def cmd_spotify_jam(argv):
-    """Convert a Spotify Jam link to its internal spotify:socialsession URI.
-
-    spotify.link short links resolve through the Branch deep-link service to
+    """spotify.link short links resolve through the Branch deep-link service to
     an open.spotify.com/socialsession/<id> page; the session id only ever
     travels in the redirect chain, so no page body is fetched."""
     if len(argv) != 1:
@@ -3141,14 +2933,8 @@ def cmd_spotify_jam(argv):
     if host == "open.spotify.com":
         expanded = url
     else:
-        previous = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(
-            TimeoutError("jam lookup deadline exceeded")))
-        signal.setitimer(signal.ITIMER_REAL, JAM_DEADLINE)
-        try:
+        with _wall_clock_deadline(JAM_DEADLINE, "jam lookup deadline exceeded"):
             expanded = jam_follow(url, JAM_DEADLINE)
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, previous)
 
     match = re.search(r"socialsession[/:]([A-Za-z0-9]+)", expanded)
     if match and JAM_ID_RE.fullmatch(match.group(1)):
@@ -3224,9 +3010,7 @@ def cmd_write_ics(argv):
             except FileExistsError:
                 continue
             try:
-                view = memoryview(body)
-                while view:
-                    view = view[os.write(out, view):]
+                _write_all(out, body)
                 os.fsync(out)
             finally:
                 os.close(out)
@@ -3238,7 +3022,7 @@ def cmd_write_ics(argv):
 
 
 def cmd_write_settings():
-    """Merge a patch of known keys into spotlight.json; unknown keys on disk survive."""
+    """Unknown keys on disk survive the merge."""
     raw = read_stdin(SETTINGS_BYTES)
     try:
         patch = json.loads(raw.decode("utf-8", "replace")) if raw else None
@@ -3305,7 +3089,6 @@ def _write_bindings(dirfd, lines):
 
 
 def _canon_chord(text):
-    """'SUPER SHIFT CTRL + SPACE' or 'ctrl+space' -> 'SUPER + CTRL + SHIFT + SPACE'; None if malformed."""
     parts = [CHORD_ALIASES.get(p, p)
              for p in re.split(r"[\s+]+", str(text).upper()) if p]
     keys = [p for p in parts if p not in CHORD_MODS]
@@ -3315,7 +3098,6 @@ def _canon_chord(text):
 
 
 def _hypr_socket_path():
-    """Path to this Hyprland instance's IPC socket, or None."""
     runtime = os.environ.get("XDG_RUNTIME_DIR") or ""
     sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or ""
     if not runtime.startswith("/") or not sig or "/" in sig or sig in (".", ".."):
@@ -3324,7 +3106,6 @@ def _hypr_socket_path():
 
 
 def _hypr_request(payload):
-    """One bounded round trip to Hyprland's IPC socket. -> bytes, or None."""
     path = _hypr_socket_path()
     if path is None:
         return None
@@ -3373,7 +3154,7 @@ def _hypr_flag(record, name):
 
 
 def _hypr_mods(record):
-    """The modifier set of a `j/binds` record, in _chord_mods form."""
+    """Must match _chord_mods() output: the two are compared."""
     modmask = record.get("modmask")
     if not isinstance(modmask, int) or isinstance(modmask, bool):
         return None
@@ -3382,7 +3163,6 @@ def _hypr_mods(record):
 
 
 def _canon_hypr_bind(record):
-    """One `j/binds` record -> canonical chord, or None if it names none."""
     key = record.get("key")
     modmask = record.get("modmask")
     if not isinstance(key, str) or not key or not isinstance(modmask, int):
@@ -3401,9 +3181,7 @@ def _canon_hypr_bind(record):
 
 
 def _print_chords():
-    """Chords `omarchy-menu-keybindings --print` names, chord -> description.
-
-    None means the run itself failed, which is not the same answer as an
+    """None means the run itself failed, which is not the same answer as an
     empty table: a table missing a bind Hyprland actually holds reads as a
     free chord, so the caller has to tell the two apart.
     """
@@ -3425,31 +3203,27 @@ def _print_chords():
 
 
 def _chord_mods(chord):
-    """'SUPER + ALT + 9' -> 'SUPER + ALT'; a chord with no modifier -> ''."""
     parts = str(chord).split(" + ")
     return " + ".join([m for m in CHORD_MODS if m in parts])
 
 
 def _bound_chords():
-    """The live bind table. -> (chord -> description, unreliable mod sets).
+    """-> (chord -> description, modifier sets the table cannot speak for).
 
-    A bound table of None means the compositor did not answer, and callers
-    must then leave every chord alone: an unanswered bind table is
-    indistinguishable from an empty one, and an empty one reads as "every
-    chord is free".
+    A table of None means the compositor did not answer, and callers must
+    then leave every chord alone: an unanswered table looks empty, and an
+    empty one reads as "every chord is free".
 
-    The second value names the modifier sets the table cannot speak for,
-    because Hyprland reported a bind under them that this reply does not let
-    us name. Absence of a chord under one of those is not evidence the chord
-    is free; absence under any other modifier set is.
+    Under a listed modifier set Hyprland reported a bind this reply does not
+    let us name, so a missing chord there is no evidence it is free; under
+    any other modifier set it is.
 
-    Two limits worth stating, since callers read absence as a fact. This
-    answers for binds the compositor holds, not for shortcuts some other
-    program grabs - the browser-extension chords in --print's static list
-    reach the table only through the merge below, and vanish with it. And a
-    bind carrying Hyprland's ignore_mods flag fires under modifier sets
-    other than its own, which `j/binds` does not report in either format on
-    0.56, so a modmask is taken at face value as the reach of its bind.
+    Callers read absence as a fact, within two limits. This answers for
+    binds the compositor holds, not for shortcuts another program grabs: the
+    browser-extension chords in --print's static list arrive only through
+    the merge below. And a bind with Hyprland's ignore_mods flag fires under
+    other modifier sets, which `j/binds` on 0.56 does not report, so a
+    modmask is taken at face value.
     """
     raw = _hypr_request(b"j/binds")
     if raw is None:
@@ -3467,9 +3241,7 @@ def _bound_chords():
             return None, []
         # A bind under a submap only fires after that submap is entered, so
         # it does not occupy the chord in the default map - unless it is
-        # marked universal, which is exactly the flag that makes it fire
-        # everywhere. Hyprland serializes that one as the string "true",
-        # so Python truthiness would read "false" as yes.
+        # marked universal.
         if record.get("submap") and not _hypr_flag(record, "submap_universal"):
             continue
         chord = _canon_hypr_bind(record)
@@ -3491,11 +3263,9 @@ def _bound_chords():
                                   BINDINGS_DESC_CHARS).strip()
     if not bound:
         return None, []
-    # --print is merged for what it can name, never to clear `unknown`: it
-    # naming one chord under SUPER is no evidence it named every SUPER bind
-    # the socket could not, and this is exactly where counting entries would
-    # turn into a guess. An unreliable modifier set stays unreliable until
-    # the compositor itself names those binds.
+    # --print only adds what it can name and never clears `unknown`: naming
+    # one chord under SUPER is no evidence it named every SUPER bind the
+    # socket could not.
     for chord, desc in (_print_chords() or {}).items():
         if not bound.get(chord):
             bound[chord] = desc
@@ -3503,7 +3273,6 @@ def _bound_chords():
 
 
 def _strip_managed(lines):
-    """Drop the managed block and the blank line before it. -> (lines, block contents)"""
     start = next((i for i, line in enumerate(lines) if line.strip() == MARK_START), None)
     if start is None:
         return lines, []
@@ -3517,7 +3286,6 @@ def _strip_managed(lines):
 
 
 def _lua_call_end(lines, start):
-    """Return the last line of an o.bind call, ignoring parentheses inside strings."""
     depth = 0
     quote = None
     escaped = False
@@ -3550,7 +3318,6 @@ def _lua_call_end(lines, start):
 
 
 def _disable_toggle_calls(lines):
-    """Comment every line of each live Spotlight toggle call."""
     lines = list(lines)
     i = 0
     while i < len(lines):
@@ -3659,7 +3426,6 @@ def cmd_revert_binding():
     emit({"restored": restored})
 
 
-# name -> (handler, whether it reads positional arguments)
 COMMANDS = {
     "read-settings": (cmd_read_settings, False),
     "ensure-settings": (cmd_ensure_settings, False),
@@ -3773,7 +3539,6 @@ def ai_result(raw, provider, allow_weather=False, weather_request=False):
 
 
 def ai_stream_event(raw, provider):
-    """Return (progress, final) from a provider's JSONL event, if present."""
     try:
         event = json.loads(raw)
     except (ValueError, UnicodeError):
@@ -3807,7 +3572,8 @@ def ai_stream_event(raw, provider):
 
 
 def ai_partial_text(fragment):
-    """Read the completed prefix of `text` from Claude's streamed tool input."""
+    """Claude streams tool input as incomplete JSON; only the finished prefix of
+    its `text` field is read."""
     match = re.search(r'"text"\s*:\s*"', fragment)
     if not match:
         return ""
@@ -4279,9 +4045,7 @@ PASTE_TYPES = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING"
 
 
 def cmd_paste_text(args):
-    """Read clipboard text for a field paste, bounded before Quickshell sees it.
-
-    Qt's own paste reads the whole selection on the shell thread and only then
+    """Qt's own paste reads the whole selection on the shell thread and only then
     applies the field's maximumLength, so a huge or stalled clipboard owner can
     freeze the desktop. Here the owner gets PASTE_DEADLINE seconds and at most
     four bytes per allowed character, and the field receives only that prefix.
@@ -4319,7 +4083,6 @@ GALLERY_REQUEST_BYTES = 20 * 1024
 
 
 def cmd_gallery_preview(argv):
-    """Fetch previews for the gallery images the user chose to load."""
     if argv:
         raise Denied("gallery-preview reads the image URLs from stdin")
     try:
@@ -4352,10 +4115,8 @@ COMMANDS["ai"] = (cmd_ai, True)
 
 
 def stdin_operands(argv):
-    """`--stdin-args <command>` reads the command's operands as a JSON list.
-
-    Another local account can read a process's argv, so the shell sends
-    queries, paths and links this way.
+    """Another local account can read a process's argv, so the shell sends
+    queries, paths and links as a JSON list on stdin.
     """
     if len(argv) != 2:
         raise Denied("--stdin-args takes only a command name")

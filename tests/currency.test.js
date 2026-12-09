@@ -264,8 +264,8 @@ test("adding a currency keeps the in-flight request for a pair still needed", ()
   assert.equal(Currency.accept(session, jpy, reply({ base: "JPY" }), NOW), false)
 })
 
-// Execute the actual QML provider methods with a timer/process stand-in. This
-// tests routing and row payloads, rather than merely matching implementation text.
+// The real QML provider methods run here, so routing and row payloads are
+// tested rather than implementation text.
 function overlay() {
   const qml = fs.readFileSync(path.join(__dirname, "../Spotlight.qml"), "utf8")
   const root = { opened: true, query: "", settings: { defaultCurrency: "", currencyRates: true },

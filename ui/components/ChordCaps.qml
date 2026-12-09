@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 
-// "CTRL + SPACE" as keycaps with plus signs between them.
 RowLayout {
   id: caps
 

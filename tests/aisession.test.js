@@ -1,4 +1,3 @@
-// Run the real QML lifecycle functions with process/UI boundaries replaced.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');

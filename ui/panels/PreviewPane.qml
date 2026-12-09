@@ -3,9 +3,6 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 
-// Paints the blocks lib/Preview.js builds for the selected row. It holds no
-// state of its own beyond scroll position: Spotlight.qml decides what to show
-// and runs any helper call, and this only draws the result.
 Item {
   id: pane
   property var preview: null
@@ -262,7 +259,6 @@ Item {
         // Bounded file thumbnails stay asynchronous.
         asynchronous: !String(source).startsWith("image://")
         cache: !String(source).startsWith("data:")
-        // Fit decoded thumbnails to the available display size.
         sourceSize.width: Math.round(pane.width * Screen.devicePixelRatio)
         sourceSize.height: Math.round(Style.space(220) * Screen.devicePixelRatio)
       }

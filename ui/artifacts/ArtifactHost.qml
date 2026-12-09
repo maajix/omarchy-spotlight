@@ -1,9 +1,7 @@
 import QtQuick
-import QtQuick.Layouts
 import "../components"
 
-// Only validated artifact types have a component here. Add one mapping for a
-// new card; AiPanel and the rest of the answer layout stay unchanged.
+// Only validated artifact types have a component here.
 Item {
   id: host
   required property var artifact
