@@ -155,3 +155,18 @@ test("unloading stops every process the card declares", () => {
   assert.ok(declared.includes("jamProc") && declared.includes("settingsWriteProc"), declared.join())
   assert.deepEqual(declared.filter(id => !stopped.has(id)), [])
 })
+
+// Every unfiltered query goes through intentRows, so Calc's own gate is all
+// that keeps a URL or a path containing "//" from becoming a calculator row.
+test("a doubled slash makes a calculator row only for arithmetic", () => {
+  const Calc = vm.createContext({})
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "lib", "Calc.js"), "utf8"), Calc)
+  const root = load({ Calc, Fuzzy, Units: { convert: () => null }, Web: { detectUrl: () => "" },
+    NaturalTime: { parseReminder: () => null, parseEvent: () => null } },
+  { row: spec => spec, currencyQuery: () => null })
+  const calcTitles = (q, filter) => plain(root.intentRows(q, filter).filter(row => row.key === "calc").map(row => row.title))
+  assert.deepEqual(calcTitles("8//2", ""), ["4"])
+  assert.deepEqual(calcTitles("8//2", "calc"), ["4"])
+  for (const q of ["https://x", "a//b", "//", "https://example.com//2", "file:///tmp/2", "//server/share2", "C://2025"])
+    assert.deepEqual(calcTitles(q, ""), [], q)
+})
