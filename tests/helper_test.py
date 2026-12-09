@@ -1053,15 +1053,13 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("bang.gh", usage["items"])
         self.assertEqual(usage["contexts"], {})
 
-    @unittest.expectedFailure
     def test_usage_item_ids_reject_a_trailing_newline(self):
-        # Known bug: USAGE_ID_RE ends in "$" and is used with match().
+        # A "$" anchor still lets one trailing newline through.
         usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox\n": {"count": 1, "last": 10}}})
         self.assertEqual(usage["items"], {})
 
-    @unittest.expectedFailure
     def test_usage_context_keys_reject_a_trailing_newline(self):
-        # Known bug: USAGE_CONTEXT_RE ends in "$" and is used with match().
+        # A "$" anchor still lets one trailing newline through.
         usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox": {"count": 1, "last": 10}},
                                         "contexts": {"query:ab\n": {"app:firefox": {"count": 1, "last": 10}}}})
         self.assertEqual(usage["contexts"], {})
