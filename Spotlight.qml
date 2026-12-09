@@ -966,6 +966,9 @@ Item {
     var oldRates = root.settings.currencyRates
     var oldAi = root.settings.aiEnabled === true
     var oldAiProvider = root.settings.aiProvider === "codex" ? "codex" : "claude"
+    function clamped(value, min, max, fallback) {
+      return isFinite(value) ? Util.clamp(value, min, max) : fallback
+    }
     root.settings = {
       webSuggestions: parsed.webSuggestions === true,
       currencyRates: parsed.currencyRates !== false,
@@ -984,16 +987,12 @@ Item {
       aiEffort: typeof parsed.aiEffort === "string" ? parsed.aiEffort : "",
       aiWebSearch: parsed.aiWebSearch === true,
       artifactSettings: parsed.artifactSettings || ({ weather: { defaultLocation: "" } }),
-      maxResults: isFinite(parsed.maxResults)
-        ? Util.clamp(parsed.maxResults, 8, root.maxGlobalResults) : 20,
-      maxApps: isFinite(parsed.maxApps)
-        ? Util.clamp(parsed.maxApps, 3, root.maxAppRows) : 8,
-      maxSuggestions: isFinite(parsed.maxSuggestions)
-        ? Util.clamp(parsed.maxSuggestions, 0, 8) : 4,
-      verticalPosition: isFinite(parsed.verticalPosition)
-        ? Util.clamp(parsed.verticalPosition, 0, 100) : 50,
-      horizontalPosition: isFinite(parsed.horizontalPosition)
-        ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
+      maxResults: clamped(parsed.maxResults, 8, root.maxGlobalResults, 20),
+      maxApps: clamped(parsed.maxApps, 3, root.maxAppRows, 8),
+      maxSuggestions: clamped(parsed.maxSuggestions, 0, 8, 4),
+      verticalPosition: clamped(parsed.verticalPosition, 0, 100, 50),
+      horizontalPosition: clamped(parsed.horizontalPosition, 0, 100, 50),
+      // Not clamped(): Number.isFinite refuses a numeric string that isFinite accepts.
       cardOpacity: Number.isFinite(parsed.cardOpacity)
         ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.60,
       setupCompleted: parsed.setupCompleted !== false
