@@ -251,3 +251,20 @@ class ArtifactTests(unittest.TestCase):
                       "lowC": None, "highC": None, "rainPercent": None}]})
         self.assertEqual(weather["sourceUrl"], url)
         self.assertRegex(weather["retrievedAt"], stamp)
+
+    @unittest.expectedFailure
+    def test_weather_text_rejects_hidden_controls(self):
+        # Known bug: weather skips the unsafe() guard every other card's text gets.
+        today = datetime.now(timezone.utc).date().isoformat()
+        card = {"variant": "current", "location": "Berlin\x1b", "sourceUrl": "https://example.org/weather",
+                "days": [{"date": today, "summary": "Sunny", "temperatureC": 20,
+                          "lowC": None, "highC": None, "rainPercent": None}]}
+        with self.assertRaises(ValueError):
+            HELPER.ARTIFACT_VALIDATORS["weather"](card)
+
+    @unittest.expectedFailure
+    def test_map_title_rejects_hidden_controls(self):
+        # Known bug: the map title skips the same unsafe() guard.
+        with self.assertRaises(ValueError):
+            HELPER.ARTIFACT_VALIDATORS["map"]({"title": "Berlin\x1b", "latitude": 52.52,
+                                               "longitude": 13.405, "zoom": 12})
