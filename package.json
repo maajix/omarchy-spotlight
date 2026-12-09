@@ -1,0 +1,11 @@
+{
+  "name": "omarchy-spotlight",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "mutate": "stryker run"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "10.1.1"
+  }
+}
