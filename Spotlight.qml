@@ -1906,10 +1906,8 @@ Item {
     root.startHelper(jamProc, ["spotify-jam", String(url)])
   }
 
-  property alias jamProc: jamProcess
-
   HelperProcess {
-    id: jamProcess
+    id: jamProc
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
