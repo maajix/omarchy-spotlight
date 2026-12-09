@@ -2988,8 +2988,10 @@ Item {
   Component.onDestruction: {
     root.stopAi()
     root.stopQueryWork()
+    jamProc.running = false
     clipCopyProc.running = false
     remindersProc.running = false
+    toggleStatesProc.running = false
     settingsProc.running = false
     hidesProc.running = false
     menuCommandsProc.running = false

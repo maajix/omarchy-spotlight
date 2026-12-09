@@ -143,3 +143,15 @@ test("a page jump never rests the cursor on a row Enter ignores", () => {
   root.selectPage(1)
   assert.equal(root.selectedIndex, 3)
 })
+
+// Static, because the teardown block is not a function the loader can extract.
+test("unloading stops every process the card declares", () => {
+  const declared = Array.from(source.matchAll(/^  (?:Helper)?Process \{(?: id: (\w+) \}|\n    id: (\w+)\n)/gm),
+    match => match[1] || match[2])
+  const teardown = source.match(/^  Component\.onDestruction: \{\n([\s\S]*?)^  \}/m)[1]
+  const bodies = [teardown].concat(Array.from(teardown.matchAll(/root\.(\w+)\(\)/g), ([, name]) =>
+    source.match(new RegExp("^  function " + name + "\\(\\) \\{\\n([\\s\\S]*?)^  \\}", "m"))[1]))
+  const stopped = new Set(Array.from(bodies.join("\n").matchAll(/^ *(\w+)\.running = false$/gm), match => match[1]))
+  assert.ok(declared.includes("jamProc") && declared.includes("settingsWriteProc"), declared.join())
+  assert.deepEqual(declared.filter(id => !stopped.has(id)), [])
+})
