@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
-import "../components"
 import "../../lib/ArtifactChart.js" as ChartMath
 
 ArtifactCard {

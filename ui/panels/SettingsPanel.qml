@@ -167,7 +167,6 @@ FocusScope {
   }
 
   ColumnLayout {
-    id: column
     anchors.fill: parent
     anchors.margins: Style.space(24)
     spacing: Style.space(14)

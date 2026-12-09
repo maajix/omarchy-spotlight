@@ -318,7 +318,6 @@ FocusScope {
     }
 
     StackLayout {
-      id: stack
       Layout.fillWidth: true
       Layout.preferredHeight: children[currentIndex] ? children[currentIndex].implicitHeight : 0
       currentIndex: tour.step
