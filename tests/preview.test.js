@@ -176,3 +176,8 @@ test("apps show their icon, comment and launch facts", () => {
     { label: "Desktop ID", value: "firefox.desktop", mono: true }])
   assert.deepEqual(types(Preview.build({ key: "app:bare", kind: "app", title: "Bare" }, ctx, null)), ["hero"])
 })
+
+test("cached-only rate lookups are keyed apart from live ones", () => {
+  assert.equal(Preview.need(currency, Object.assign({}, ctx, { currencyRates: false })).key,
+    "rates:cached:EUR:GBP,JPY,CHF")
+})
