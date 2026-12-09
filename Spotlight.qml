@@ -3085,7 +3085,8 @@ Item {
     //   Actions::moveFocus, hyprwm/Hyprland#8293, discussion #12663).
     // - activeToplevelChanged: what movefocus does touch.
     // - focusedWorkspaceChanged: switching to an empty workspace sets
-    //   activeToplevel to null without reliably firing activeToplevelChanged.
+    //   activeToplevel to null without reliably firing activeToplevelChanged,
+    //   while this fires on every switch, with or without windows.
     HyprlandFocusGrab {
       // A previous grab can report cleared while the same surface reacquires focus.
       active: root.opened && panel.focusPrimed

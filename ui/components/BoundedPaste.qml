@@ -7,8 +7,9 @@ import Quickshell.Io
 // reads at most four bytes per allowed character under a deadline in a child
 // process, and the field only ever sees that bounded prefix.
 //
-// A Controls field also needs ContextMenu.menu: null, since that menu's Paste is
-// Qt's own.
+// Place it inside the field and route the field's key presses through
+// handleKey(); otherwise Ctrl+V still takes Qt's unbounded paste. A Controls
+// field also needs ContextMenu.menu: null, since that menu's Paste is Qt's own.
 MouseArea {
   id: paste
   required property Item target

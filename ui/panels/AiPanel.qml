@@ -20,7 +20,10 @@ Item {
   property var galleryActions: ({})
   function withNewest(map, key, value, limit) {
     var next = {}
-    Object.keys(map).filter(function(other) { return other !== key }).slice(-(limit - 1)).forEach(function(other) { next[other] = map[other] })
+    Object.keys(map)
+      .filter(function(other) { return other !== key })
+      .slice(-(limit - 1))
+      .forEach(function(other) { next[other] = map[other] })
     next[key] = value
     return next
   }

@@ -340,7 +340,7 @@ def weather(item):
         if not clean_days:
             raise ValueError("AI returned incomplete weather data")
     return {"type": "weather", "variant": variant, "location": location.strip(),
-            "sourceUrl": source_url, "retrievedAt": retrieved_at(True),
+            "sourceUrl": source_url, "retrievedAt": retrieved_at(source_url),
             "days": clean_days}
 
 

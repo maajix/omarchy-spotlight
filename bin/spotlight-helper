@@ -105,7 +105,8 @@ FILES_BYTES = 256 * 1024
 FILES_DEADLINE = 3.0
 # A scan pool, not a display count: the shell shows only the best few, and a
 # larger pool lets a real match survive behind whatever a bare directory walk
-# finds first. fd's own walk dominates the latency, not this cap.
+# finds first. fd's own walk dominates the latency, not this cap. It must stay
+# well under FILES_BYTES, or fd's output is cut before the pool fills.
 FILES_COUNT = 400
 FILES_PATH_CHARS = 1024
 FILES_PATTERN_CHARS = 256
@@ -466,6 +467,7 @@ def read_json(dirfd, name, cap, fallback):
 
 
 def lock_at(dirfd, name, blocking=True):
+    # Never truncates: a lock opened on an existing file must not empty it.
     fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600, dir_fd=dirfd)
     try:
@@ -3173,6 +3175,8 @@ def _canon_hypr_bind(record):
     # A modmask bit outside HYPR_MODMASK (CapsLock, NumLock) makes the real
     # bind narrower than the chord named here. Naming it anyway can only
     # report a free chord as taken, which costs the user one manual choice.
+    # Returning None instead is not a quiet drop: _bound_chords treats an
+    # unnameable record as a hole in the table.
     return _canon_chord(" + ".join(mods + [key]))
 
 
