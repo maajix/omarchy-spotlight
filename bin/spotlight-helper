@@ -1848,8 +1848,6 @@ def cmd_suggest(argv):
     # The endpoint is built here rather than passed in, so nothing upstream can
     # steer the request at a different host. urllib keeps this feature inside
     # Python's standard library; a stock install does not need curl.
-    from urllib.parse import quote
-
     endpoint = ("https://kagi.com/api/autosuggest?q=" if engine == "kagi" else
                 "https://suggestqueries.google.com/complete/search?client=firefox&hl=en&q=")
     url = endpoint + quote(query, safe="")
