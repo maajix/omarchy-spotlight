@@ -24,7 +24,7 @@ the ownership check. File components are opened O_NOFOLLOW and must be regular
 files owned by us, which is what keeps a planted symlink, FIFO or device out.
 """
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import base64
 import errno
 import fcntl
@@ -1954,16 +1954,25 @@ def currency_store(record):
             os.close(fd)
 
 
-def currency_fetch(base, quote):
-    def expired(_signum, _frame):
-        raise TimeoutError("currency lookup deadline exceeded")
-
+@contextmanager
+def _wall_clock_deadline(seconds, message):
     # Socket timeouts alone restart between reads. This deadline also bounds
     # connect, TLS and a server that trickles bytes. libc DNS resolution may
     # still run until the resolver's own timeout before Python handles SIGALRM.
+    def expired(_signum, _frame):
+        raise TimeoutError(message)
+
     previous = signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, CURRENCY_DEADLINE)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def currency_fetch(base, quote):
+    with _wall_clock_deadline(CURRENCY_DEADLINE, "currency lookup deadline exceeded"):
         url = "https://api.frankfurter.dev/v2/rate/" + base.lower() + "/" + quote.lower()
         value = fetch_json(url, CURRENCY_BYTES, CURRENCY_DEADLINE)
         now = time.time()
@@ -1973,9 +1982,6 @@ def currency_fetch(base, quote):
         if record is None:
             raise Denied("invalid currency response")
         return record
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def cmd_currency_rate(argv):
@@ -2013,13 +2019,8 @@ def cmd_currency_rate(argv):
 
 
 def currency_fetch_many(base, quotes):
-    def expired(_signum, _frame):
-        raise TimeoutError("currency lookup deadline exceeded")
-
-    # Same deadline as currency_fetch; one request answers the whole list.
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, CURRENCY_DEADLINE)
-    try:
+    # One request answers the whole list, so a single deadline covers it.
+    with _wall_clock_deadline(CURRENCY_DEADLINE, "currency lookup deadline exceeded"):
         url = ("https://api.frankfurter.dev/v2/rates?base=" + base
                + "&quotes=" + ",".join(quotes))
         value = fetch_json(url, CURRENCY_BYTES, CURRENCY_DEADLINE)
@@ -2034,9 +2035,6 @@ def currency_fetch_many(base, quotes):
             if record and record["quote"] in quotes:
                 records[record["quote"]] = record
         return records
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def cmd_currency_rates(argv):
@@ -2933,14 +2931,8 @@ def cmd_spotify_jam(argv):
     if host == "open.spotify.com":
         expanded = url
     else:
-        previous = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(
-            TimeoutError("jam lookup deadline exceeded")))
-        signal.setitimer(signal.ITIMER_REAL, JAM_DEADLINE)
-        try:
+        with _wall_clock_deadline(JAM_DEADLINE, "jam lookup deadline exceeded"):
             expanded = jam_follow(url, JAM_DEADLINE)
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, previous)
 
     match = re.search(r"socialsession[/:]([A-Za-z0-9]+)", expanded)
     if match and JAM_ID_RE.fullmatch(match.group(1)):
