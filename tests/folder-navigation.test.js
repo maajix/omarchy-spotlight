@@ -62,7 +62,8 @@ function keyboard() {
     selectedRowKey() { return this.rows[this.selectedIndex].key },
     enterFolder() { this.entered = true; return true },
     leaveFolder() { this.left = true; return true },
-    openPath(path) { this.openedPath = path }
+    openPath(path) { this.openedPath = path },
+    openContainingFolder(path, dir) { this.openedContaining = { path, dir } }
   })
   const Qt = new Proxy({NoModifier: 0, ControlModifier: 1, ShiftModifier: 2}, {
     get: (values, key) => key in values ? values[key] : key
@@ -128,6 +129,9 @@ test("Ctrl+N/P and arrows move only the right selection and Enter opens it", () 
   assert.equal(root.openedPath, "/parent/11")
   assert.equal(root.selectedIndex, 4)
   assert.equal(root.navigatingResults, true)
+  root.folderRows[11].payload.dir = "/parent"
+  key("Return", 2)
+  assert.deepEqual(root.openedContaining, { path: "/parent/11", dir: "/parent" })
 })
 
 test("Ctrl+N/P retain their left-list behavior outside folder browsing", () => {
