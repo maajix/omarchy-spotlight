@@ -278,7 +278,7 @@ test("Shift+Enter on a folder names the parent it opens, on every file row sourc
   root.folderProcess = proc
   root.loadFolder(JSON.stringify({ kind: "dir", entries: [folder, file] }), proc)
   const labels = rows => rows.map(row => [row.accessory, row.secondaryLabel])
-  const expected = [["Folder", "Open parent folder"], ["File", "Open folder"]]
+  const expected = [["Folder", "Open parent folder"], ["File", "Show in folder"]]
   assert.deepEqual(labels(root.fileResultRows("d")), expected)
   assert.deepEqual(labels(root.learnedFileRows()), expected)
   assert.deepEqual(labels(root.folderRows), expected)
