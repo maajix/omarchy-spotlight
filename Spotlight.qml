@@ -210,7 +210,7 @@ Item {
         next.push(root.row({ key: "file:" + e.path, kind: "file", title: e.name,
           subtitle: proc.path, section: proc.path, resultType: "file",
           accessory: e.isDir ? "Folder" : "File", icon: e.isDir ? "󰉋" : "󰈔",
-          primaryLabel: "Open", secondaryLabel: e.isDir ? "Open parent folder" : "Open folder",
+          primaryLabel: "Open", secondaryLabel: e.isDir ? "Open parent folder" : "Show in folder",
           payload: { path: e.path, dir: proc.path } }))
       }
       if (reply.more) next.push(root.row({ kind: "noop", title: "Showing the first " + entries.length + " entries", section: proc.path }))
@@ -1541,7 +1541,7 @@ Item {
         accessory: f.isDir ? "Folder" : "File",
         icon: f.isDir ? "󰉋" : "󰈔",
         primaryLabel: "Open",
-        secondaryLabel: f.isDir ? "Open parent folder" : "Open folder",
+        secondaryLabel: f.isDir ? "Open parent folder" : "Show in folder",
         matchText: target.pattern,
         resultType: "file",
         stableId: f.id ? "file:" + f.id : "",
@@ -1566,7 +1566,7 @@ Item {
         title: f.name, subtitle: f.dir,
         accessory: f.isDir ? "Folder" : "File",
         icon: f.isDir ? "󰉋" : "󰈔",
-        primaryLabel: "Open", secondaryLabel: f.isDir ? "Open parent folder" : "Open folder",
+        primaryLabel: "Open", secondaryLabel: f.isDir ? "Open parent folder" : "Show in folder",
         resultType: "file", stableId: ids[i], textMatch: 0,
         learningMeta: f, payload: { path: f.path, dir: f.dir }
       }))
@@ -1930,6 +1930,36 @@ Item {
     })
   }
 
+  function openContainingFolder(path, fallbackDir) {
+    var target = String(path || "")
+    var dir = String(fallbackDir || "")
+    if (!target) {
+      root.openPath(dir)
+      return
+    }
+    var clean = target.replace(/\/+$/, "")
+    if (!dir) dir = clean.replace(/\/[^/]*$/, "") || "/"
+    if (!clean || clean.charAt(0) !== "/") {
+      root.openPath(dir)
+      return
+    }
+    var uri = ""
+    try {
+      uri = "file://" + clean.split("/").map(encodeURIComponent).join("/")
+    } catch (e) {
+      root.openPath(dir)
+      return
+    }
+    openProcessComponent.createObject(root, {
+      target: dir,
+      // ShowItems opens the containing folder and focuses the item; fall back
+      // to gio open on the folder when no FileManager1 service is available.
+      command: ["/bin/sh", "-c",
+        'busctl --user --timeout=3s call org.freedesktop.FileManager1 /org/freedesktop/FileManager1 org.freedesktop.FileManager1 ShowItems ass 1 "$1" "" </dev/null >/dev/null 2>&1 || exec gio open -- "$2" </dev/null >/dev/null 2>&1',
+        "sh", uri, dir]
+    })
+  }
+
   // A folder copies as its own path, not its parent's.
   function copyPathTarget() {
     var r = root.selectedRow()
@@ -2085,7 +2115,7 @@ Item {
 
     case "file":
       root.dismiss()
-      if (secondary) root.openPath(r.payload.dir)
+      if (secondary) root.openContainingFolder(r.payload.path, r.payload.dir)
       else root.openPath(r.payload.path)
       break
 
@@ -3278,7 +3308,9 @@ Item {
               var entry = root.folderRows[root.folderIndex]
               if (entry && entry.kind === "file") {
                 if (event.key === Qt.Key_C) root.copyText(entry.payload.path)
-                else root.openPath(event.modifiers & Qt.ShiftModifier ? entry.payload.dir : entry.payload.path)
+                else if (event.modifiers & Qt.ShiftModifier)
+                  root.openContainingFolder(entry.payload.path, entry.payload.dir)
+                else root.openPath(entry.payload.path)
               }
               event.accepted = true
               return
