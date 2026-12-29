@@ -159,7 +159,15 @@ test("one list decides which rows take a second Enter", () => {
     ["menu:custom.off", "sleep 1;  omarchy  system reboot", true],
     ["menu:custom.off", ["omarchy-launch-floating-terminal-with-presentation", "omarchy-system logout"], true],
     ["menu:custom.off", "systemctl --no-wall poweroff", true],
+    ...["poweroff", "reboot", "shutdown now", "sudo /usr/bin/reboot", "halt -p", "omarchy logout", "omarchy system firmware",
+      "sh -c 'sleep 5 && poweroff'", "systemctl isolate poweroff.target", "systemctl soft-reboot", "uwsm stop", "hyprshutdown",
+      "hyprctl dispatch exit", "hyprctl dispatch 'hl.dsp.exit()'", "loginctl terminate-user me"
+    ].map(command => ["menu:custom.off", command, true]),
+    ...["omarchy update firmware", "omarchy system stats", "systemctl suspend", "hyprctl dispatch workspace 1", "uwsm app -- foot",
+      "notify-send rebooted", "omarchy-hw-asphalt"
+    ].map(command => ["menu:custom.other", command, false]),
     ["menu:custom.reset", "omarchy refresh hyprland", true],
+    ["menu:custom.reset", "omarchy-setup-factory-reset", true],
     ["menu:custom.reset", ["omarchy-reinstall-configs"], true],
     ["menu:custom.reset", "omarchy branding about reset", true],
     ["menu:custom.channel", "omarchy channel set edge", true],
