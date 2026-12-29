@@ -21,6 +21,9 @@ also needs request detection in `Spotlight.qml`,
 schema selection and prompt text in `cmd_ai()`, and conversion of its result
 field into the `artifacts` list in `ai_result()`.
 
+Claude and Codex get the schema through a CLI flag. OpenCode has none, so
+`schema_shape()` writes the same schema into its prompt in a short notation.
+
 ## Add a card
 
 1. Define a small JSON object with a unique `type` in the appropriate schema

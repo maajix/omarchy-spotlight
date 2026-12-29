@@ -3594,6 +3594,40 @@ COMMANDS = {
 }
 
 
+def schema_shape(node):
+    """A result schema as one short line, for a CLI that takes no schema.
+
+    Keeps every field, choice and limit in under a third of the characters
+    minified JSON needs. ANSWER_SHAPE_RULE explains the notation to the model.
+    """
+    if "anyOf" in node:
+        return "|".join(schema_shape(choice) for choice in node["anyOf"])
+    if "enum" in node:
+        return "|".join(json.dumps(choice) for choice in node["enum"])
+    kind = node["type"]
+    if isinstance(kind, list):
+        return "|".join(kind)
+    if kind == "object":
+        required = node.get("required", [])
+        return "{" + ",".join(name + ("" if name in required else "?") + ":" + schema_shape(child)
+                              for name, child in node["properties"].items()) + "}"
+    if kind == "array":
+        shape, low, high = "[" + schema_shape(node["items"]) + "]", node.get("minItems", 0), node.get("maxItems")
+    elif kind == "string":
+        shape, low, high = kind, 0, node.get("maxLength")
+    else:
+        shape, low, high = kind, node.get("minimum"), node.get("maximum")
+    return shape if high is None else "%s(%s-%s)" % (shape, low, high)
+
+
+ANSWER_SHAPE_RULE = (
+    "Return one valid JSON object, keys quoted, of exactly the shape below. Do not wrap it in a code fence and do "
+    "not write anything outside the JSON object. Notation: field? may be left out, every other "
+    "field is required; add no others; a|b is a choice; string(0-9) limits the characters and "
+    "[item](1-3) the number of items. Shape:\n"
+)
+
+
 def ai_json_text(text):
     """Return the last complete Ask AI result object found in a text answer.
 
@@ -4048,9 +4082,8 @@ def cmd_ai(argv):
         + "\n\nCurrent UTC date and time: " + datetime.now(timezone.utc).isoformat(timespec="minutes")
         + "\n\nUser request: " + query
         + "\n\nResponse language: " + language_rule
-        + ("\n\nReturn one JSON object with the keys kind, text, commands and artifacts"
-           " (and weather for a weather request). Do not wrap it in a code fence and do"
-           " not write anything outside the JSON object." if provider == "opencode" else "")
+        # Claude and Codex get the schema through a flag; OpenCode has none.
+        + ("\n\n" + ANSWER_SHAPE_RULE + schema_shape(json.loads(schema)) if provider == "opencode" else "")
     )
     if provider == "claude":
         tools = "WebSearch,WebFetch" if web_search == "true" else ""

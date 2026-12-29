@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import select
 import shutil
 import signal
@@ -703,7 +704,7 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--agent") + 1], "spotlight")
                 self.assertEqual(argv[argv.index("--format") + 1], "json")
                 self.assertNotIn("--effort", argv)
-                self.assertIn(b"Return one JSON object", prompt)
+                self.assertIn(b"Return one valid JSON object", prompt)
             self.assertEqual(argv[argv.index("--model") + 1],
                              "test-model#high" if provider == "opencode" else "test-model")
         for args in (["claude", "-evil", "high", "false"], ["claude", "opus", "ultra", "false"],
@@ -821,6 +822,95 @@ class HelperTests(unittest.TestCase):
                 reply = run(HELPER.cmd_ai, [provider, "", "", "true", "true"],
                              b'{"query": "weather today", "weatherLocation": "Tokyo"}')
             self.assertEqual(reply["result"]["artifacts"][0]["variant"], "forecast")
+
+    def ask(self, provider, weather, answer, query="weather in paris france"):
+        """The result for a model's answer, and the prompt and arguments it was sent."""
+        sent = []
+        def fake_run(command, *args, **kwargs):
+            preflight = opencode_preflight(command, True)
+            if preflight is not None:
+                return preflight
+            sent.append((command, args[2].decode()))
+            text = json.dumps(answer)
+            event = {"claude": {"type": "result", "structured_output": answer},
+                     "codex": {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+                     "opencode": {"type": "text", "part": {"type": "text", "id": "p", "text": text}}}[provider]
+            kwargs["on_line"](json.dumps(event).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
+            reply = run(HELPER.cmd_ai, [provider, "", "", "true", weather], json.dumps({"query": query}).encode())
+        (command, prompt), = sent
+        return reply["result"], re.sub(r"(UTC date and time: )\S+", r"\1NOW", prompt), command
+
+    def test_opencode_is_sent_the_result_schema_and_the_other_prompts_are_not(self):
+        answer = {"kind": "answer", "text": "ok", "commands": []}
+        for weather, name in (("true", "ai-weather-result"), ("false", "ai-result")):
+            schema = json.loads((ROOT / "resources" / (name + ".schema.json")).read_text())
+            shape = HELPER.schema_shape(schema)
+            _, claude, command = self.ask("claude", weather, answer)
+            self.assertEqual(json.loads(command[command.index("--json-schema") + 1]), schema)
+            _, codex, command = self.ask("codex", weather, answer)
+            self.assertIn("--output-schema", command)
+            _, opencode, command = self.ask("opencode", weather, answer)
+            # Only the tail differs, and it stays off the command line.
+            self.assertEqual(claude, codex)
+            self.assertEqual(opencode, claude + "\n\n" + HELPER.ANSWER_SHAPE_RULE + shape)
+            self.assertNotIn(shape, " ".join(command))
+            self.assertLess(len(shape), len(json.dumps(schema, separators=(",", ":"))) / 3)
+
+    def test_the_shape_sent_to_opencode_keeps_every_field_choice_and_limit(self):
+        def check(node, shape):
+            # A keyword the shape cannot express must not vanish unnoticed.
+            self.assertLessEqual(set(node), {"type", "enum", "anyOf", "properties", "required", "additionalProperties",
+                                             "items", "minItems", "maxItems", "maxLength", "minimum", "maximum"})
+            own = HELPER.schema_shape(node)
+            self.assertIn(own, shape)
+            for choice in node.get("enum", []):
+                self.assertIn(json.dumps(choice), own)
+            for limit in ("minItems", "maxItems", "maxLength", "minimum", "maximum"):
+                if limit in node:
+                    self.assertRegex(own, r"[(-]%d[)-]" % node[limit])
+            for name in node.get("required", []):
+                self.assertRegex(own, r"[{,]%s:" % name)
+            for name, child in node.get("properties", {}).items():
+                if name not in node["required"]:
+                    self.assertRegex(own, r"[{,]%s\?:" % name)
+                check(child, own)
+            for child in node.get("anyOf", []) + ([node["items"]] if "items" in node else []):
+                check(child, own)
+
+        cards = {}
+        for name in ("ai-weather-result", "ai-result"):
+            schema = json.loads((ROOT / "resources" / (name + ".schema.json")).read_text())
+            check(schema, HELPER.schema_shape(schema))
+            properties = schema["properties"]
+            for card in properties["weather" if "weather" in properties else "artifacts"].get("items", properties.get("weather"))["anyOf"]:
+                cards[card["properties"]["type"]["enum"][0]] = HELPER.schema_shape(card)
+        # Every card Spotlight can show is described to the model.
+        self.assertEqual(set(cards) - {"unavailable"}, set(HELPER.ARTIFACT_VALIDATORS))
+        self.assertEqual(cards["map"], '{type:"map",title:string(0-120),latitude:number,longitude:number,zoom:integer}')
+        self.assertEqual(cards["weather"], '{type:"weather",variant:"current"|"rain"|"forecast",location:string(0-120),'
+                         'sourceUrl:string(0-2048),days:[{date:string,summary:string(0-100),temperatureC:number|null,'
+                         'lowC:number|null,highC:number|null,rainPercent:number|null}](1-7)}')
+
+    def test_an_opencode_forecast_is_shown_in_the_sent_shape_and_refused_in_another(self):
+        from datetime import date, timedelta
+        days = [{"date": (date.today() + timedelta(days=number)).isoformat(), "highC": 10, "lowC": 8,
+                 "summary": "Cloudy throughout; dry with a moderate breeze."} for number in range(5)]
+        source = "https://www.yr.no/en/forecast/daily-table/2-2988507/France/Paris"
+        answer = {"kind": "answer", "text": "Cloudy in Paris.", "commands": []}
+        # What a model made up while it was only told the names of the top-level keys.
+        own = {"type": "forecast", "place": "Paris, France", "sourceUrl": source, "days": days}
+        result, _, _ = self.ask("opencode", "true", {**answer, "weather": own})
+        self.assertEqual(result["text"], "Cloudy in Paris.")
+        self.assertEqual(result["artifacts"][0]["variant"], "unavailable")
+        sent = {"type": "weather", "variant": "forecast", "location": "Paris, France", "sourceUrl": source,
+                "days": [{**day, "temperatureC": None, "rainPercent": None} for day in days]}
+        result, _, _ = self.ask("opencode", "true", {**answer, "weather": sent})
+        card, = result["artifacts"]
+        self.assertEqual((card["variant"], card["location"], len(card["days"])), ("forecast", "Paris, France", 5))
+        self.assertEqual((card["days"][0]["highC"], card["days"][0]["lowC"]), (10, 8))
 
     def test_ai_model_catalogs_follow_local_cli_options(self):
         with tempfile.TemporaryDirectory() as home:
