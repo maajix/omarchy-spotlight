@@ -592,6 +592,28 @@ class HelperTests(unittest.TestCase):
                 run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
             bounded.assert_not_called()
 
+    def test_opencode_may_read_public_pages_but_not_local_addresses(self):
+        def effect(url, web_search=True):
+            # OpenCode's own rule: `*` is any text, `?` any character, the last match wins.
+            found = None
+            for rule in HELPER.opencode_permissions(web_search):
+                pattern = re.escape(rule["resource"]).replace(r"\*", ".*").replace(r"\?", ".")
+                if rule["action"] in ("*", "webfetch") and re.fullmatch(pattern, url, re.S):
+                    found = rule["effect"]
+            return found
+        for host in ("localhost", "127.0.0.1", "127.1", "0.0.0.0", "10.0.0.5", "172.16.0.1", "172.31.255.1",
+                     "192.168.1.1", "169.254.169.254", "[::1]", "[::ffff:127.0.0.1]", "[fc00::1]",
+                     "[fd12:3456::1]", "[fe80::1]", "[febf::1]"):
+            for scheme in ("http", "https"):
+                for rest in ("", "/", "/admin?set=1", ":8080", ":8080/a"):
+                    url = scheme + "://" + host + rest
+                    self.assertEqual(effect(url), "deny", url)
+        for url in ("https://example.com", "https://example.com/a?next=http://127.0.0.1/", "http://example.com:8080/x",
+                    "https://localhost.run/docs", "https://1.1.1.1/", "https://172.15.0.1/", "https://172.32.0.1/",
+                    "https://192.169.1.1/", "https://[2606:4700::1111]/", "https://en.wikipedia.org/wiki/Localhost"):
+            self.assertEqual(effect(url), "allow", url)
+            self.assertEqual(effect(url, web_search=False), "deny", url)
+
     def test_opencode_refuses_a_policy_that_is_not_enforced(self):
         for web_search in (False, True):
             altered = json.loads(opencode_agents(web_search))
@@ -605,6 +627,14 @@ class HelperTests(unittest.TestCase):
             if web_search:
                 tampered.append(opencode_agents(True, [
                     {"action": "web*", "resource": "*", "effect": "deny"}]))
+                tampered.append(opencode_agents(True, [
+                    {"action": "webfetch", "resource": "*", "effect": "allow"}]))
+                # The local addresses dropped, incomplete, or before the allow rule.
+                for rearrange in (lambda rules: rules[:3], lambda rules: rules[:-1],
+                                  lambda rules: rules[:1] + rules[3:] + rules[1:3]):
+                    reordered = json.loads(opencode_agents(True))
+                    reordered[0]["permissions"] = rearrange(reordered[0]["permissions"])
+                    tampered.append(json.dumps(reordered).encode())
             for agents in tampered:
                 with self.subTest(web_search=web_search, agents=agents), \
                      mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
@@ -1805,11 +1835,7 @@ def run(handler, argv=None, stdin=b""):
 
 def opencode_agents(web_search, extra_rules=()):
     """A `debug agents` reply that carries Spotlight's expected policy."""
-    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
-    if web_search:
-        rules += [{"action": action, "resource": "*", "effect": "allow"}
-                  for action in ("webfetch", "websearch")]
-    rules.extend(extra_rules)
+    rules = [*HELPER.opencode_permissions(web_search), *extra_rules]
     return json.dumps([{
         "id": "spotlight", "mode": "primary", "steps": 8, "permissions": rules,
         "system": "Return only the requested JSON result. Do not use tools unless allowed.",
