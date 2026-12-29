@@ -146,6 +146,9 @@ test("one list decides which rows take a second Enter", () => {
     ["cmd:menu:install.package", null, false],
     ["menu:remove.package", null, false],
     ["menu:remove.gaming.vibes", null, false],
+    ["cmd:menu:appearance.branding.about.default", ["omarchy-branding-about", "reset"], true],
+    ["menu:appearance.branding.screensaver.default", ["omarchy-branding-screensaver", "reset"], true],
+    ["menu:appearance.branding.about.text", ["omarchy-branding-about", "text"], false],
     ["menu:update.process.shell", ["omarchy-restart-shell"], false],
     ["file:/menu:install.x", null, false],
     ["", undefined, false]
