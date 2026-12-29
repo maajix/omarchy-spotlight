@@ -3746,8 +3746,8 @@ def ai_opencode_event(raw):
 
 
 def ai_partial_text(fragment):
-    """Claude streams tool input as incomplete JSON; only the finished prefix of
-    its `text` field is read."""
+    """Claude and OpenCode stream the answer as incomplete JSON; only the finished
+    prefix of its `text` field is read."""
     match = re.search(r'"text"\s*:\s*"', fragment)
     if not match:
         return ""
@@ -4096,8 +4096,20 @@ def cmd_ai(argv):
     partial_sent = ""
     opencode_parts = {}
     opencode_error = ""
+    def new_answer_text(fragment):
+        """What a fragment of the JSON answer adds to its readable text."""
+        nonlocal partial_json, partial_sent
+        if len(partial_json) >= AI_TEXT_CHARS * 2:
+            return ""
+        partial_json += fragment
+        current = ai_partial_text(partial_json)
+        if not current.startswith(partial_sent):
+            return ""
+        added, partial_sent = current[len(partial_sent):], current
+        return added
+
     def on_line(line):
-        nonlocal final, partial_json, partial_sent, opencode_error
+        nonlocal final, opencode_error
         if provider == "opencode":
             part, error = ai_opencode_event(line)
             if error and not opencode_error:
@@ -4105,22 +4117,20 @@ def cmd_ai(argv):
             if part is not None:
                 part_id, suffix = part
                 opencode_parts.setdefault(part_id, []).append(suffix)
-                emit({"event": "progress", "text": suffix})
-                sys.stdout.flush()
+                progress = new_answer_text(suffix)
+                if progress:
+                    emit({"event": "progress", "text": progress})
+                    sys.stdout.flush()
             return
         progress, value = ai_stream_event(line, provider)
         if value is not None:
             final = value
-        if provider == "claude" and len(partial_json) < AI_TEXT_CHARS * 2:
+        if provider == "claude":
             try:
                 event = json.loads(line)
                 delta = event.get("event", {}).get("delta", {})
                 if delta.get("type") == "input_json_delta":
-                    partial_json += delta.get("partial_json", "")
-                    current = ai_partial_text(partial_json)
-                    if current.startswith(partial_sent) and len(current) > len(partial_sent):
-                        progress += current[len(partial_sent):]
-                        partial_sent = current
+                    progress += new_answer_text(delta.get("partial_json", ""))
             except (ValueError, AttributeError, TypeError):
                 pass
         if progress:

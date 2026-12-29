@@ -634,6 +634,25 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(HELPER.ai_result(raw.encode(), "opencode"),
                              {**answer, "artifacts": []})
 
+    def test_opencode_progress_shows_the_answer_text_and_not_its_json(self):
+        answer = json.dumps({"kind": "answer", "text": "Hello \u201cyou\u201d\nNext", "commands": []})
+        pieces = [answer[start:start + 7] for start in range(0, len(answer), 7)]
+        def stream(argv, *args, **kwargs):
+            preflight = opencode_preflight(argv, False)
+            if preflight is not None:
+                return preflight
+            for text in ["Here you go:\n", *pieces]:
+                kwargs["on_line"](json.dumps({"type": "text", "part": {"id": "p", "text": text}}).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=stream), \
+             mock.patch.object(HELPER, "emit", wraps=HELPER.emit) as emitted:
+            reply = run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
+        shown = [call.args[0]["text"] for call in emitted.call_args_list if call.args[0].get("event") == "progress"]
+        self.assertGreater(len(shown), 1)
+        self.assertEqual("".join(shown), "Hello \u201cyou\u201d\nNext")
+        self.assertEqual(reply["result"]["text"], "Hello \u201cyou\u201d\nNext")
+
     def test_ai_only_returns_bounded_suggestions(self):
         result = {"kind": "command", "text": "Run this yourself.",
                   "commands": [{"command": "scp ~/Downloads/photo.png host:/tmp/",
