@@ -33,7 +33,7 @@ Rectangle {
     Text {
       id: pillLabel
       text: pill.text
-      color: pill.selected ? pill.chrome.accent : pill.chrome.foreground
+      color: pill.selected ? pill.chrome.accentInk : pill.chrome.foreground
       font.family: pill.chrome.fontFamily
       font.pixelSize: Style.font.body
       font.bold: pill.selected

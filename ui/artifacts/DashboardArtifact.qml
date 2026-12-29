@@ -26,8 +26,8 @@ ArtifactCard {
         Layout.fillWidth: true
         implicitHeight: 142
         radius: 16
-        color: "#12ffffff"
-        border.color: "#18ffffff"
+        color: dashboardCard.chrome.fill
+        border.color: dashboardCard.chrome.line
         ColumnLayout {
           anchors { fill: parent; margins: 16 }
           spacing: 8
@@ -76,12 +76,12 @@ ArtifactCard {
           Layout.fillWidth: true
           implicitHeight: 8
           radius: 4
-          color: "#20ffffff"
+          color: dashboardCard.chrome.line
           Rectangle {
             width: parent.width * modelData.used / modelData.total
             height: parent.height
             radius: 4
-            color: modelData.used / modelData.total > .9 ? "#f3bd79" : "#9bd2ff"
+            color: modelData.used / modelData.total > .9 ? dashboardCard.chrome.warning : dashboardCard.chrome.accentInk
           }
         }
         ArtifactText {
@@ -115,12 +115,12 @@ ArtifactCard {
           Layout.fillWidth: true
           implicitHeight: 6
           radius: 3
-          color: "#16ffffff"
+          color: dashboardCard.chrome.line
           Rectangle {
             width: parent.width * modelData.bytes / Math.max(1, dashboardCard.artifact.folders[0].bytes)
             height: parent.height
             radius: 3
-            color: "#8bdcd2"
+            color: dashboardCard.chrome.accentInk
           }
         }
         ArtifactText { Layout.preferredWidth: 95; text: dashboardCard.bytes(modelData.bytes); horizontalAlignment: Text.AlignRight; color: dashboardCard.secondaryText }
@@ -146,7 +146,7 @@ ArtifactCard {
         Layout.fillWidth: true
         implicitHeight: serviceText.implicitHeight + 24
         radius: 12
-        color: "#0cffffff"
+        color: dashboardCard.chrome.fill
         ColumnLayout {
           id: serviceText
           anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
@@ -156,14 +156,14 @@ ArtifactCard {
             ArtifactText { Layout.fillWidth: true; text: modelData.scope === "system" ? "System services" : "User services"; font.weight: Font.DemiBold }
             ArtifactText {
               text: modelData.active + " active · " + modelData.failed + " failed" + (modelData.partial ? " · partial list" : "")
-              color: modelData.failed ? "#ffd195" : "#8bdcd2"
+              color: modelData.failed ? dashboardCard.chrome.warning : dashboardCard.chrome.success
             }
           }
           ArtifactText {
             Layout.fillWidth: true
             visible: text !== ""
             text: modelData.failedNames.join(" · ")
-            color: "#ffd195"
+            color: dashboardCard.chrome.warning
           }
         }
       }
@@ -176,7 +176,7 @@ ArtifactCard {
       required property string modelData
       Layout.fillWidth: true
       text: modelData
-      color: "#ffd195"
+      color: dashboardCard.chrome.warning
     }
   }
   Pill {

@@ -52,7 +52,7 @@ Rectangle {
     Text {
       anchors.centerIn: parent
       text: arrow.glyph
-      color: arrowMouse.containsMouse && arrow.active ? stepper.chrome.accent : stepper.chrome.foreground
+      color: arrowMouse.containsMouse && arrow.active ? stepper.chrome.accentInk : stepper.chrome.foreground
       font.family: stepper.chrome.fontFamily
       font.pixelSize: Style.font.body
     }

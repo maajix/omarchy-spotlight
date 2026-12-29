@@ -85,7 +85,7 @@ Rectangle {
         checked: row.checked
         accent: row.chrome.accent
         foreground: row.chrome.foreground
-        knobOn: row.chrome.onAccent
+        knobOn: row.chrome.accentLabel
       }
 
       Item {
