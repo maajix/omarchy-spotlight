@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 import "../../lib/Choices.js" as Choices
 
 Rectangle {
@@ -111,10 +112,18 @@ Rectangle {
     // Later, because the list resets its own index when its rows change.
     onChoicesChanged: Qt.callLater(popup.reselect)
     function reselect() {
+      pointerGate.reset()
       list.currentIndex = field.text ? 0 : menu.indexOfValue()
       list.positionViewAtIndex(list.currentIndex, ListView.Contain)
     }
     onClosed: popup.typed = ""
+
+    // Filtering slides rows under a resting pointer; only one that moved may
+    // take the selection from the keyboard.
+    PointerMoveGate {
+      id: pointerGate
+      referenceItem: menu
+    }
 
     contentItem: Item {
       TextInput {
@@ -151,8 +160,10 @@ Rectangle {
             if (field.text) field.text = ""
             else popup.close()
           }
-          else if (event.key === Qt.Key_Down) list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
-          else if (event.key === Qt.Key_Up) list.currentIndex = Math.max(0, list.currentIndex - 1)
+          else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+            pointerGate.reset()
+            list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + (event.key === Qt.Key_Down ? 1 : -1)))
+          }
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) list.pick()
           else return
           event.accepted = true
@@ -218,8 +229,13 @@ Rectangle {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onPositionChanged: list.currentIndex = parent.index
-            onClicked: list.pick()
+            onPositionChanged: function(mouse) {
+              if (pointerGate.moved(this, mouse)) list.currentIndex = parent.index
+            }
+            onClicked: {
+              list.currentIndex = parent.index
+              list.pick()
+            }
           }
         }
       }

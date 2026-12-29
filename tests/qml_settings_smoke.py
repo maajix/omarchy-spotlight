@@ -10,6 +10,7 @@ glass_background = next(line for line in (ROOT / "Spotlight.qml").read_text().sp
 with tempfile.TemporaryDirectory(prefix="spotlight-settings-") as directory:
     directory = Path(directory)
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
+    (directory / "Ui").symlink_to("/usr/share/omarchy/shell/Ui")
     (directory / "ui").symlink_to(ROOT / "ui")
     (directory / "lib").symlink_to(ROOT / "lib")
     (directory / "shell.qml").write_text('''import Quickshell

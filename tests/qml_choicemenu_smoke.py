@@ -9,6 +9,7 @@ SHOT = os.environ.get("SPOTLIGHT_MENU_SHOT", "")
 with tempfile.TemporaryDirectory(prefix="spotlight-choicemenu-") as directory:
     directory = Path(directory)
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
+    (directory / "Ui").symlink_to("/usr/share/omarchy/shell/Ui")
     (directory / "ui").symlink_to(ROOT / "ui")
     (directory / "lib").symlink_to(ROOT / "lib")
     (directory / "shell.qml").write_text('''import Quickshell
@@ -34,6 +35,14 @@ ShellRoot {
   property var picked: []
   function shown() {
     return root.texts(window.contentItem, []).slice(1).filter(function(item) { return item.visible }).map(function(item) { return item.text })
+  }
+  function highlighted() {
+    return root.texts(window.contentItem, []).slice(1).filter(function(item) { return item.visible && item.active })
+      .map(function(item) { return item.text }).join()
+  }
+  function pointAt(text, dx) {
+    var row = root.texts(window.contentItem, []).slice(1).filter(function(item) { return item.text === text })[0]
+    keys.mouseMove(row, 20 + dx, 5)
   }
   function type(text) { for (var i = 0; i < text.length; i++) keys.keyClick(text[i]) }
   TestCase { id: keys; when: false }
@@ -99,6 +108,28 @@ ShellRoot {
           keys.keyClick(Qt.Key_Escape)
         } else if (root.phase === 11) {
           root.check(root.shown().length === 0, "The second Escape did not close the menu")
+          // A pointer resting on the list must not take the choice from the keyboard.
+          keys.keyClick(Qt.Key_Return)
+        } else if (root.phase === 12) {
+          // On the second row, where the filter below puts the other model.
+          root.pointAt(a, 0)
+          root.pointAt(a, 4)
+        } else if (root.phase === 13) {
+          root.check(root.highlighted() === a, "Moving the pointer did not select its row: " + root.highlighted())
+          root.type("deep")
+        } else if (root.phase === 14) {
+          root.check(root.shown().join() === a + "," + b, "Typing did not filter: " + root.shown())
+          root.check(root.highlighted() === a, "The resting pointer took the selection: " + root.highlighted())
+          keys.keyClick(Qt.Key_Return)
+        } else if (root.phase === 15) {
+          root.check(root.picked.join() === "long-b,long-a", "Enter picked the row under the pointer: " + root.picked)
+          keys.keyClick(Qt.Key_Return)
+        } else if (root.phase === 16) {
+          // A click counts even when the pointer has not moved since the menu opened.
+          var row = root.find("glm-5.3", false)
+          keys.mouseClick(row, 10, 5)
+        } else if (root.phase === 17) {
+          root.check(root.picked.join() === "long-b,long-a,short", "A click picked another row: " + root.picked)
         } else {
           console.log("CHOICEMENU_SMOKE_OK")
           Qt.quit()
