@@ -861,8 +861,9 @@ class HelperTests(unittest.TestCase):
             if preflight is not None:
                 return preflight
             sent.append((command, args[2].decode()))
-            text = json.dumps(answer)
-            event = {"claude": {"type": "result", "structured_output": answer},
+            reply = answer(sent[0][1]) if callable(answer) else answer
+            text = json.dumps(reply)
+            event = {"claude": {"type": "result", "structured_output": reply},
                      "codex": {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
                      "opencode": {"type": "text", "part": {"type": "text", "id": "p", "text": text}}}[provider]
             kwargs["on_line"](json.dumps(event).encode())
@@ -900,7 +901,7 @@ class HelperTests(unittest.TestCase):
                 self.assertIn(json.dumps(choice), own)
             for limit in ("minItems", "maxItems", "maxLength", "minimum", "maximum"):
                 if limit in node:
-                    self.assertRegex(own, r"[(-]%d[)-]" % node[limit])
+                    self.assertRegex(own, r"[(\- ]%d[)-]" % node[limit])
             for name in node.get("required", []):
                 self.assertRegex(own, r"[{,]%s:" % name)
             for name, child in node.get("properties", {}).items():
@@ -919,28 +920,100 @@ class HelperTests(unittest.TestCase):
                 cards[card["properties"]["type"]["enum"][0]] = HELPER.schema_shape(card)
         # Every card Spotlight can show is described to the model.
         self.assertEqual(set(cards) - {"unavailable"}, set(HELPER.ARTIFACT_VALIDATORS))
-        self.assertEqual(cards["map"], '{type:"map",title:string(0-120),latitude:number,longitude:number,zoom:integer}')
-        self.assertEqual(cards["weather"], '{type:"weather",variant:"current"|"rain"|"forecast",location:string(0-120),'
-                         'sourceUrl:string(0-2048),days:[{date:string,summary:string(0-100),temperatureC:number|null,'
+        self.assertEqual(cards["map"], '{type:"map",title:string(max 120),latitude:number,longitude:number,zoom:integer}')
+        self.assertEqual(cards["weather"], '{type:"weather",variant:"current"|"rain"|"forecast",location:string(max 120),'
+                         'sourceUrl:string(max 2048),days:[{date:string,summary:string(max 100),temperatureC:number|null,'
                          'lowC:number|null,highC:number|null,rainPercent:number|null}](1-7)}')
 
-    def test_an_opencode_forecast_is_shown_in_the_sent_shape_and_refused_in_another(self):
+    def test_a_model_that_follows_the_prompt_gets_its_forecast_shown(self):
         from datetime import date, timedelta
+        known = {"type": "weather", "variant": "forecast", "location": "Paris, France",
+                 "sourceUrl": "https://www.yr.no/en/forecast/daily-table/2-2988507/France/Paris"}
         days = [{"date": (date.today() + timedelta(days=number)).isoformat(), "highC": 10, "lowC": 8,
                  "summary": "Cloudy throughout; dry with a moderate breeze."} for number in range(5)]
-        source = "https://www.yr.no/en/forecast/daily-table/2-2988507/France/Paris"
-        answer = {"kind": "answer", "text": "Cloudy in Paris.", "commands": []}
         # What a model made up while it was only told the names of the top-level keys.
-        own = {"type": "forecast", "place": "Paris, France", "sourceUrl": source, "days": days}
+        own = {"type": "forecast", "place": known["location"], "sourceUrl": known["sourceUrl"], "days": days}
+        def follow(prompt):
+            shape = re.search(r'weather:\{type:"weather",(.*?),days:\[\{(.*?)\}\]', prompt)
+            if not shape:
+                return own
+            fields, day_fields = (re.findall(r"(\w+):", part) for part in shape.groups())
+            return {"type": "weather", **{name: known[name] for name in fields},
+                    "days": [{name: day.get(name) for name in day_fields} for day in days]}
+        answer = {"kind": "answer", "text": "Cloudy in Paris.", "commands": []}
+        result, _, _ = self.ask("opencode", "true", lambda prompt: {**answer, "weather": follow(prompt)})
+        card, = result["artifacts"]
+        self.assertEqual((card["variant"], card.get("location"), len(card["days"])), ("forecast", "Paris, France", 5))
+        self.assertEqual((card["days"][0]["highC"], card["days"][0]["lowC"]), (10, 8))
         result, _, _ = self.ask("opencode", "true", {**answer, "weather": own})
         self.assertEqual(result["text"], "Cloudy in Paris.")
         self.assertEqual(result["artifacts"][0]["variant"], "unavailable")
-        sent = {"type": "weather", "variant": "forecast", "location": "Paris, France", "sourceUrl": source,
-                "days": [{**day, "temperatureC": None, "rainPercent": None} for day in days]}
-        result, _, _ = self.ask("opencode", "true", {**answer, "weather": sent})
-        card, = result["artifacts"]
-        self.assertEqual((card["variant"], card["location"], len(card["days"])), ("forecast", "Paris, France", 5))
-        self.assertEqual((card["days"][0]["highC"], card["days"][0]["lowC"]), (10, 8))
+
+    def test_the_prompt_allows_an_empty_string_exactly_where_a_card_does(self):
+        from datetime import date
+        samples = {"hex": "#112233", "date": date.today().isoformat(), "sourceUrl": "https://example.org/a",
+                   "imageUrl": "https://example.org/b"}
+        def sample(node, name=""):
+            """The smallest value the schema allows, and the limited strings in it by path."""
+            if "anyOf" in node:
+                return sample(node["anyOf"][-1], name)
+            if "enum" in node:
+                return node["enum"][0], []
+            if node["type"] == "object":
+                value, strings = {}, []
+                for key, child in node["properties"].items():
+                    value[key], inner = sample(child, key)
+                    strings += [(value, key, key)] if "maxLength" in child else [
+                        (holder, field, key + "." + path) for holder, field, path in inner]
+                return value, strings
+            if node["type"] == "array":
+                items = [sample(node["items"], name) for _ in range(node.get("minItems") or 1)]
+                value, strings = [item for item, _ in items], items[0][1]
+                if "maxLength" in node["items"]:
+                    strings = [(value, 0, "0")]
+                return value, strings
+            kind = node["type"] if isinstance(node["type"], str) else "number"
+            return {"string": samples.get(name, "x"), "number": 1, "integer": 2, "boolean": False, "null": None}[kind], []
+
+        refused, allowed = 0, set()
+        for schema_name, name in (("ai-weather-result", "weather"), ("ai-result", "artifacts")):
+            schema = json.loads((ROOT / "resources" / (schema_name + ".schema.json")).read_text())["properties"][name]
+            for node in schema.get("items", schema)["anyOf"]:
+                card, strings = sample(node)
+                if card["type"] == "unavailable":
+                    continue
+                if card["type"] == "chart":
+                    card["series"][0]["values"] = [1, 2]
+                if card["type"] == "diagram":
+                    card["nodes"][1].update(id="y", row=1)
+                    card["edges"][0]["to"] = "y"
+                validate = HELPER.ARTIFACT_VALIDATORS[card["type"]]
+                validate(card)
+                for holder, field, path in strings:
+                    kept, holder[field] = holder[field], ""
+                    try:
+                        validate(card)
+                        allowed.add(card["type"] + "." + path)
+                    except ValueError:
+                        refused += 1
+                    holder[field] = kept
+        _, prompt, _ = self.ask("opencode", "false", {"kind": "answer", "text": "ok", "commands": []})
+        said = {"chart.unit": "Leave a string empty only where the instructions above allow it, or for a chart without a unit",
+                "chart.sourceUrl": "sourceUrl (HTTPS or an empty string)",
+                "comparison.options.sourceUrl": "sourceUrl (HTTPS or empty for conceptual comparisons)",
+                "timeline.entries.sourceUrl": "status (planned, current or done) and sourceUrl (HTTPS or empty)",
+                "diagram.sourceUrl": "include a diagram artifact with title, note, sourceUrl (HTTPS or empty)",
+                "diagram.edges.label": "short label (up to 40 characters, or empty)",
+                "checklist.sourceUrl": "note (up to 240 characters), sourceUrl (HTTPS or empty), and 1\u201312 items",
+                "places.places.ratingSource": "ratingSource (up to 60, empty when rating is null)",
+                "places.places.sourceUrl": "empty when rating is null) and sourceUrl (HTTPS or empty)",
+                "diff.files.before": "Empty before is a new file", "diff.files.after": "empty after removes its contents"}
+        self.assertEqual(allowed, set(said))
+        self.assertGreater(refused, 50)
+        for phrase in said.values():
+            self.assertIn(phrase, prompt)
+        self.assertIn("string(max 9) has at most 9 characters", prompt)
+        self.assertNotRegex(prompt, r"string\(\d")
 
     def test_ai_model_catalogs_follow_local_cli_options(self):
         with tempfile.TemporaryDirectory() as home:

@@ -3614,7 +3614,8 @@ def schema_shape(node):
     if kind == "array":
         shape, low, high = "[" + schema_shape(node["items"]) + "]", node.get("minItems", 0), node.get("maxItems")
     elif kind == "string":
-        shape, low, high = kind, 0, node.get("maxLength")
+        # No lower limit: the schema names none, and most fields may not be empty.
+        return kind + ("(max %d)" % node["maxLength"] if "maxLength" in node else "")
     else:
         shape, low, high = kind, node.get("minimum"), node.get("maximum")
     return shape if high is None else "%s(%s-%s)" % (shape, low, high)
@@ -3623,8 +3624,9 @@ def schema_shape(node):
 ANSWER_SHAPE_RULE = (
     "Return one valid JSON object, keys quoted, of exactly the shape below. Do not wrap it in a code fence and do "
     "not write anything outside the JSON object. Notation: field? may be left out, every other "
-    "field is required; add no others; a|b is a choice; string(0-9) limits the characters and "
-    "[item](1-3) the number of items. Shape:\n"
+    "field is required; add no others; a|b is a choice; string(max 9) has at most 9 characters, "
+    "[item](1-3) has 1 to 3 items and number(0-5) lies in that range. Leave a string empty only where "
+    "the instructions above allow it, or for a chart without a unit. Shape:\n"
 )
 
 
