@@ -38,5 +38,5 @@ for (const file of qmlFiles(root)) {
       assert.match(body, /ContextMenu\.menu:\s*null/, where + ' still offers the built-in Paste menu');
   }
 }
-assert.equal(editable, 3, 'Search, currency and weather location are the editable fields');
+assert.equal(editable, 4, 'Search, menu filter, currency and weather location are the editable fields');
 console.log('Every editable field pastes through the bounded helper');

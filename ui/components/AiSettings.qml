@@ -38,6 +38,7 @@ ColumnLayout {
     trailing: ChoiceMenu {
       chrome: form.chrome
       bounds: form.bounds
+      reduceMotion: form.draft.reduceMotion === true
       value: form.draft.aiProvider || "claude"
       options: [{ value: "claude", label: "Claude" }, { value: "codex", label: "Codex" },
         { value: "opencode", label: "OpenCode" }]
@@ -57,6 +58,7 @@ ColumnLayout {
     trailing: ChoiceMenu {
       chrome: form.chrome
       bounds: form.bounds
+      reduceMotion: form.draft.reduceMotion === true
       value: form.draft.aiModel || ""
       options: AiOptions.models(form.aiModels, form.draft.aiProvider || "claude")
       onChanged: function(v) { form.changed({ aiModel: v, aiEffort: "" }) }
@@ -72,6 +74,7 @@ ColumnLayout {
     trailing: ChoiceMenu {
       chrome: form.chrome
       bounds: form.bounds
+      reduceMotion: form.draft.reduceMotion === true
       value: form.draft.aiEffort || ""
       options: AiOptions.efforts(form.aiModels, form.draft.aiProvider || "claude", form.draft.aiModel || "")
       onChanged: function(v) { form.changed({ aiEffort: v }) }

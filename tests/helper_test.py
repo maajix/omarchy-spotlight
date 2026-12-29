@@ -653,7 +653,7 @@ class HelperTests(unittest.TestCase):
                 for event in events:
                     kwargs["on_line"](json.dumps(event).encode())
                 return b"", False, 0
-            effort = "" if provider == "opencode" else "high"
+            effort = "high"
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run) as bounded:
                 reply = run(HELPER.cmd_ai, [provider, "test-model", effort, "true"], b'{"query": "show me an scp command"}')
@@ -685,10 +685,12 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--format") + 1], "json")
                 self.assertNotIn("--effort", argv)
                 self.assertIn(b"Return one JSON object", prompt)
-            self.assertEqual(argv[argv.index("--model") + 1], "test-model")
+            self.assertEqual(argv[argv.index("--model") + 1],
+                             "test-model#high" if provider == "opencode" else "test-model")
         for args in (["claude", "-evil", "high", "false"], ["claude", "opus", "ultra", "false"],
                      ["codex", "gpt-6-sol", "bogus", "false"], ["claude", "", "", "yes"],
-                     ["opencode", "opencode/model", "high", "false"]):
+                     ["opencode", "", "high", "false"], ["opencode", "opencode/model", "high#x", "false"],
+                     ["opencode", "opencode/model", "-x", "false"]):
             with self.assertRaises(HELPER.Denied):
                 run(HELPER.cmd_ai, args, b"test")
         for command in ("echo ok\nrm -rf ~", "echo \x1b[5n", "echo \u202eevil", "", "x" * 2049):
@@ -838,7 +840,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(reply["models"], [
             {"id": "opencode/model", "name": "opencode/model", "efforts": []},
             {"id": "opencode/other", "name": "opencode/other", "efforts": []}])
-        self.assertEqual(bounded.call_args.args[0], ["/usr/bin/opencode", "models", "--standalone"])
+        # The private server gave no answer, so the plain list stands in.
+        self.assertEqual([call.args[0][1] for call in bounded.call_args_list], ["serve", "models"])
         with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
              mock.patch.object(HELPER, "run_bounded", return_value=(cli, True, 0)):
             self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])
@@ -854,6 +857,42 @@ class HelperTests(unittest.TestCase):
              mock.patch.object(HELPER, "run_bounded") as bounded:
             self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])
             bounded.assert_not_called()
+
+    def test_opencode_efforts_come_from_a_private_server_once_it_has_loaded(self):
+        server = r"""#!/usr/bin/env python3
+import base64, http.server, json, os, sys
+assert sys.argv[1:] == ["serve", "--hostname", "127.0.0.1", "--port", "0"]
+login = "Basic " + base64.b64encode(("opencode:" + os.environ["OPENCODE_PASSWORD"]).encode()).decode()
+asked = []
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.headers["Authorization"] == login
+        asked.append(self.path)
+        ready = asked.count("/api/plugin") > 2
+        data = [] if not ready else [{"id": "p"}] if self.path == "/api/plugin" else [
+            {"providerID": "go", "id": "deep/seek", "variants": [{"id": "low"}, {"id": "max"}, {"id": "bad id"}, 5]},
+            {"providerID": "go", "id": "plain", "variants": []}]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"data": data}).encode())
+    def log_message(self, *args): pass
+httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+open("pid", "w").write(str(os.getpid()))
+print("server listening on http://127.0.0.1:%d" % httpd.server_port, flush=True)
+httpd.serve_forever()
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "opencode"
+            executable.write_text(server)
+            executable.chmod(0o755)
+            with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1"}):
+                found = HELPER.opencode_efforts(str(executable), directory, dict(os.environ))
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((Path(directory) / "pid").read_text()), 0)
+        self.assertEqual(HELPER.catalog_entries(
+            [(model, model, efforts) for model, efforts in found.items()], provider="opencode"), [
+                {"id": "go/deep/seek", "name": "go/deep/seek", "efforts": ["low", "max"]},
+                {"id": "go/plain", "name": "go/plain", "efforts": []}])
 
     def test_bounded_deadline_includes_stalled_stdin(self):
         started = time.monotonic()
@@ -941,6 +980,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(HELPER.normalize_settings({"aiEnabled": True, "aiProvider": "codex"})["aiProvider"], "codex")
         self.assertEqual(HELPER.normalize_settings({"aiModel": "gpt-6-sol", "aiEffort": "high"})["aiEffort"], "high")
         self.assertEqual(HELPER.normalize_settings({"aiProvider": "claude", "aiEffort": "ultra"})["aiEffort"], "")
+        for effort, kept in (("high", "high"), ("none", "none"), ("deep", "deep"), ("a#b", ""), ("x y", "")):
+            self.assertEqual(HELPER.normalize_settings({"aiProvider": "opencode", "aiEffort": effort})["aiEffort"], kept)
         self.assertEqual(HELPER.normalize_settings({"aiModel": "-evil", "aiEffort": []})["aiModel"], "")
         self.assertFalse(HELPER.normalize_settings({"aiEnabled": "yes"})["aiEnabled"])
         self.assertFalse(defaults["webSuggestions"])

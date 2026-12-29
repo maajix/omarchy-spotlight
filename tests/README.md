@@ -24,6 +24,7 @@ These scripts exercise QML offscreen. They need Quickshell. The artifact, previe
 | --- | --- |
 | `qml_animation_smoke.py` | Open and close animation, including reduced motion |
 | `qml_artifacts_smoke.py` | Layout of the fixture AI cards |
+| `qml_choicemenu_smoke.py` | Menu names scroll to their end while hovered or selected; typing filters |
 | `qml_position_smoke.py` | Launcher placement and stable geometry as results change |
 | `qml_preview_smoke.py` | Layout for each preview block type |
 | `qml_settings_smoke.py` | Settings tabs, scrolling and edits |

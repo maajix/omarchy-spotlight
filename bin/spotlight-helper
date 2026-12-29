@@ -217,6 +217,13 @@ OPENCODE_MODELS_BYTES = 256 * 1024
 # hide whole providers.
 OPENCODE_MODELS_MAX = 500
 OPENCODE_MODELS_DEADLINE = 4.0
+# The full records, at about 2 KB a model.
+OPENCODE_CATALOG_BYTES = 4 * 1024 * 1024
+OPENCODE_CATALOG_DEADLINE = 8.0
+OPENCODE_LISTENING_RE = re.compile(rb"server listening on (http://127\.0\.0\.1:[0-9]{1,5})\s*")
+# OpenCode calls these variants. Each model names its own, and a user can add
+# more, so there is no fixed list as for the other two.
+OPENCODE_EFFORT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
 OPENCODE_PREFLIGHT_BYTES = 1024 * 1024
 OPENCODE_PREFLIGHT_DEADLINE = 20.0
 # Some 2.2 releases reject `--archived`; 2.3.0 is the oldest one checked against
@@ -778,9 +785,8 @@ def normalize_settings(parsed):
         out["aiProvider"] = parsed["aiProvider"]
     if isinstance(parsed.get("aiModel"), str) and AI_MODEL_RE.fullmatch(parsed["aiModel"]):
         out["aiModel"] = parsed["aiModel"]
-    if (isinstance(parsed.get("aiEffort"), str) and parsed["aiEffort"] in AI_EFFORTS
-            and out["aiProvider"] != "opencode"
-            and (out["aiProvider"] == "codex" or parsed["aiEffort"] != "ultra")):
+    if (isinstance(parsed.get("aiEffort"), str) and valid_effort(out["aiProvider"], parsed["aiEffort"])
+            and (out["aiProvider"] != "claude" or parsed["aiEffort"] != "ultra")):
         out["aiEffort"] = parsed["aiEffort"]
     out["maxResults"] = clamp_int(parsed.get("maxResults"), 8, 50, 20)
     out["maxApps"] = clamp_int(parsed.get("maxApps"), 3, 24, 8)
@@ -1335,12 +1341,69 @@ def ai_catalogs():
     return catalogs
 
 
-def catalog_entries(entries, limit=30):
+def valid_effort(provider, effort):
+    if provider == "opencode":
+        return isinstance(effort, str) and OPENCODE_EFFORT_RE.fullmatch(effort) is not None
+    return effort in AI_EFFORTS
+
+
+def catalog_entries(entries, limit=30, provider=""):
     return [
-        {"id": model, "name": name[:80], "efforts": [e for e in efforts if e in AI_EFFORTS]}
+        {"id": model, "name": name[:80], "efforts": [e for e in efforts if valid_effort(provider, e)][:12]}
         for model, name, efforts in entries[:limit]
         if isinstance(model, str) and AI_MODEL_RE.fullmatch(model) and isinstance(name, str)
     ]
+
+
+class CatalogRead(Exception):
+    """Ends the private server as soon as its answer is in."""
+
+
+def opencode_efforts(executable, directory, env):
+    """{model: [variant, ...]} from a short-lived private server.
+
+    `opencode models` prints ids only. The API has the variants, but a server
+    answers with an empty list until its providers have loaded, and `opencode
+    api` asks just once.
+    """
+    from urllib.request import ProxyHandler, Request, build_opener
+    end = time.monotonic() + OPENCODE_CATALOG_DEADLINE
+    password = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+    login = "Basic " + base64.b64encode(("opencode:" + password).encode()).decode("ascii")
+    # A proxy from the environment must not see a loopback request.
+    opener = build_opener(ProxyHandler({}))
+    found = {}
+
+    def get(url):
+        with opener.open(Request(url, headers={"Authorization": login}),
+                         timeout=max(0.1, end - time.monotonic())) as response:
+            raw = response.read(OPENCODE_CATALOG_BYTES + 1)
+        data = json.loads(raw) if len(raw) <= OPENCODE_CATALOG_BYTES else None
+        data = data.get("data") if isinstance(data, dict) else None
+        return data if isinstance(data, list) else []
+
+    def on_line(line):
+        match = OPENCODE_LISTENING_RE.fullmatch(line)
+        if not match:
+            return
+        url = match.group(1).decode("ascii")
+        while not get(url + "/api/plugin"):
+            if time.monotonic() >= end:
+                raise CatalogRead
+            time.sleep(0.05)
+        for model in get(url + "/api/model"):
+            if isinstance(model, dict) and isinstance(model.get("variants"), list):
+                found["%s/%s" % (model.get("providerID"), model.get("id"))] = [
+                    variant.get("id") for variant in model["variants"] if isinstance(variant, dict)]
+        raise CatalogRead
+
+    try:
+        run_bounded([executable, "serve", "--hostname", "127.0.0.1", "--port", "0"], 64 * 1024,
+                    OPENCODE_CATALOG_DEADLINE, on_line=on_line, cwd=directory,
+                    env={**env, "OPENCODE_PASSWORD": password})
+    except (CatalogRead, OSError, ValueError, Denied):
+        pass
+    return found
 
 
 def opencode_models():
@@ -1351,6 +1414,11 @@ def opencode_models():
     try:
         with tempfile.TemporaryDirectory(prefix="spotlight-ai-", dir="/tmp") as directory:
             env = opencode_environment(directory)
+            efforts = opencode_efforts(os.path.abspath(executable), directory, env)
+            if efforts:
+                return catalog_entries([(model, model, efforts[model]) for model in sorted(efforts)],
+                                       OPENCODE_MODELS_MAX, "opencode")
+            # The models are worth offering without their efforts.
             raw, truncated, status = run_bounded(
                 [os.path.abspath(executable), "models", "--standalone"], OPENCODE_MODELS_BYTES,
                 OPENCODE_MODELS_DEADLINE, want_status=True, cwd=directory, env=env)
@@ -1366,7 +1434,7 @@ def opencode_models():
                     break
     except (OSError, Denied):
         pass
-    return catalog_entries(entries, OPENCODE_MODELS_MAX)
+    return catalog_entries(entries, OPENCODE_MODELS_MAX, "opencode")
 
 
 def cmd_ai_models(argv):
@@ -3846,10 +3914,10 @@ def cmd_ai(argv):
     if (len(weather_location) > 120 or weather_location != weather_location.strip()
             or any(ord(char) < 32 or unicodedata.category(char) == "Cf" for char in weather_location)):
         raise Denied("invalid weather location")
-    if (model and not AI_MODEL_RE.fullmatch(model)) or (effort and effort not in AI_EFFORTS):
+    if (model and not AI_MODEL_RE.fullmatch(model)) or (effort and not valid_effort(provider, effort)):
         raise Denied("invalid AI model or effort")
-    if provider == "opencode" and effort:
-        raise Denied("OpenCode does not support an effort setting")
+    if provider == "opencode" and effort and not model:
+        raise Denied("choose an OpenCode model to set its effort")
     query = query.strip()
     if not query or len(query) > 512:
         raise Denied("AI query must be 1–512 characters")
@@ -4016,7 +4084,7 @@ def cmd_ai(argv):
         command = ["opencode", "run", "--standalone", "--format", "json",
                    "--agent", "spotlight", "--archived", "--title", "Spotlight"]
         if model:
-            command += ["--model", model]
+            command += ["--model", model + ("#" + effort if effort else "")]
     executable = shutil.which(command[0])
     if not executable:
         raise Denied(provider_name + " CLI is not installed")
