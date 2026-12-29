@@ -33,7 +33,7 @@ for (const name of ['currencyDebounce', 'suggestDebounce', 'fileDebounce', 'clip
   context[name] = {stop: noop, restart: noop};
 for (const name of ['suggestProc', 'fileProc', 'clipboardProc', 'tldrProc']) context[name] = {running: false};
 for (const name of ['open', 'close', 'finishClose', 'stopQueryWork', 'stopAi', 'startAi', 'handleAiLine', 'notifyAiFinished',
-    'failAi', 'helperReply', 'helperError', 'loadSettings', 'clearFileReveal', 'cancelPreviewRequest']) {
+    'failAi', 'helperReply', 'helperError', 'loadSettings', 'finishSettingsRead', 'clearFileReveal', 'cancelPreviewRequest']) {
   const match = source.match(new RegExp('^  function ' + name + '\\((.*?)\\) \\{\\n([\\s\\S]*?)^  \\}', 'm'));
   assert.ok(match, 'Missing QML lifecycle function ' + name);
   root[name] = vm.runInContext('(function(' + match[1] + ') {' + match[2] + '})', context);
@@ -50,13 +50,20 @@ const event = (type, value, generation = root.aiGeneration) =>
 
 root.opened = false;
 root.aiModels = {claude: [], codex: [], opencode: [{id: "opencode/model"}]};
-root.loadSettings(JSON.stringify({ok: true, aiModels: {claude: [{id: "sonnet"}], codex: [], opencode: []},
+root.finishSettingsRead(JSON.stringify({ok: true, aiModels: {claude: [{id: "sonnet"}], codex: [], opencode: []},
   settings: {reduceMotion: true, aiEnabled: true, aiProvider: "opencode", aiModel: "opencode/model"}}));
 assert.equal(root.aiModels.opencode[0].id, "opencode/model", 'Local settings reads preserve the fetched OpenCode catalog');
 assert.equal(root.aiModels.claude[0].id, "sonnet", 'Local settings reads still refresh the Claude catalog');
 assert.equal(root.settings.reduceMotion, true, 'The motion preference survives loading settings');
 assert.equal(root.settings.aiProvider, "opencode", 'The OpenCode provider survives loading settings');
 assert.equal(root.settings.aiModel, "opencode/model", 'The OpenCode model survives loading settings');
+root.settingsReadStale = true;
+root.finishSettingsRead(JSON.stringify({ok: true, aiModels: {claude: [{id: "opus"}], codex: [{id: "gpt"}], opencode: []},
+  settings: {reduceMotion: false}}));
+assert.deepEqual([root.aiModels.claude[0].id, root.aiModels.codex[0].id, root.aiModels.opencode[0].id], ["opus", "gpt", "opencode/model"],
+  'A read overtaken by a write still refreshes the Claude and Codex lists');
+assert.equal(root.settings.reduceMotion, true, 'Its settings are not applied');
+root.settingsReadStale = false;
 root.opened = true;
 
 context.input.text = 'ai: explain DNS resolution';

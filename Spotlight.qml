@@ -573,6 +573,19 @@ Item {
     settingsProc.running = true
   }
 
+  // A read overtaken by a saved write has old settings, but it still brings the
+  // Claude and Codex models, which a write does not report. Its OpenCode list is
+  // always empty; refreshAiModels fetches that one.
+  function finishSettingsRead(raw) {
+    var reply = root.helperReply(raw)
+    if (reply && reply.aiModels) root.aiModels = {
+      claude: reply.aiModels.claude || [],
+      codex: reply.aiModels.codex || [],
+      opencode: root.aiModels.opencode
+    }
+    if (!root.settingsReadStale) root.loadSettings(raw)
+  }
+
   // The OpenCode catalog comes from a CLI call, so an ordinary settings read
   // must not trigger it. The picker asks for it when OpenCode is selected.
   function refreshAiModels(provider) {
@@ -946,13 +959,6 @@ Item {
   // are checked here against the catalogs used by their providers.
   function loadSettings(raw) {
     var reply = root.helperReply(raw)
-    if (reply && reply.aiModels) {
-      root.aiModels = {
-        claude: reply.aiModels.claude || [],
-        codex: reply.aiModels.codex || [],
-        opencode: root.aiModels.opencode
-      }
-    }
     var parsed = (reply && reply.settings) ? reply.settings : {}
     var oldCurrency = root.settings.defaultCurrency
     var oldRates = root.settings.currencyRates
@@ -2869,7 +2875,7 @@ Item {
     id: settingsProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: if (!root.settingsReadStale) root.loadSettings(text)
+      onStreamFinished: root.finishSettingsRead(text)
     }
   }
 
