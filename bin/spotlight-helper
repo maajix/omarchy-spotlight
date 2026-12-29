@@ -348,7 +348,15 @@ MENU_PROBES = frozenset((
     "systemctl --user -q is-enabled gcr-ssh-agent.socket",
     "systemctl is-enabled --quiet sshd",
 ))
-MENU_PROBE_RE = re.compile(r"omarchy-hw-[a-z0-9-]+|omarchy-(?:hyprland-)?toggle-enabled [a-z0-9-]+")
+# The hardware checks are named too: others in that family unload a driver or
+# delete a setting.
+MENU_PROBE_RE = re.compile(
+    r"omarchy-hw-(?:aarch64|aarch64-apple|aarch64-gb10|aarch64-n1x|aarch64-qualcomm|amd-gfx6-8"
+    r"|apple-silicon|asus-rog|clamshell|dell-xps-haptic-touchpad|display|elgato-camlink-4k"
+    r"|external-monitors|facetimehd|fingerprint|framework16|hybrid-gpu|intel|intel-sof"
+    r"|intel-vaapi-driver|laptop|laptop-closed|n1x|nvidia|nvidia-display|nvidia-gsp"
+    r"|nvidia-without-gsp|platform|razer|surface|touchpad|touchscreen|vm|vulkan|webcam|x86)"
+    r"|omarchy-(?:hyprland-)?toggle-enabled [a-z0-9-]+")
 MENU_PROBE_BYTES = 4096
 MENU_PROBE_DEADLINE = 1.0
 # For all probes together; what is still unanswered by then counts as unknown.
@@ -1346,16 +1354,25 @@ def _menu_route(item_id, merged):
     return "root"
 
 
-def _menu_visible(item_id, merged, children, allowed, depth=0):
-    """MenuModel.js's isVisible: a submenu with nothing left in it goes too."""
-    entry = merged.get(item_id)
-    if not entry or not allowed[item_id] or depth >= 32:
-        return False
-    if entry["kind"] == "action" or entry["provider"]:
-        return True
-    target = entry["target"] if entry["kind"] == "link" else item_id
-    return any(_menu_visible(child, merged, children, allowed, depth + 1)
-               for child in children.get(target, ()))
+def _menu_visible(merged, allowed):
+    """The ids MenuModel.js's isVisible keeps: a submenu with nothing left in
+    it goes too. This works up from the rows that show by themselves, so each
+    entry is visited once even where submenus link back to each other."""
+    holders = {}
+    for item_id in merged:
+        entry = merged[item_id]
+        if entry["kind"] != "action" and not entry["provider"]:
+            target = entry["target"] if entry["kind"] == "link" else item_id
+            holders.setdefault(target, []).append(item_id)
+    visible = set()
+    found = [item_id for item_id in merged
+             if merged[item_id]["kind"] == "action" or merged[item_id]["provider"]]
+    while found:
+        item_id = found.pop()
+        if item_id not in visible and allowed[item_id]:
+            visible.add(item_id)
+            found += holders.pop(merged[item_id]["parent"], ())
+    return visible
 
 
 def _menu_rows():
@@ -1369,10 +1386,8 @@ def _menu_rows():
     """
     merged, order = _menu_merge(_menu_parse_items(_menu_read_default()),
                                 _menu_parse_items(_menu_read_user()))
-    children = {}
-    for item_id in order:
-        children.setdefault(merged[item_id]["parent"], []).append(item_id)
-    allowed = {item_id: _menu_when_allows(merged[item_id]["when"]) for item_id in order}
+    visible = _menu_visible(merged, {item_id: _menu_when_allows(merged[item_id]["when"])
+                                     for item_id in order})
 
     rows = []
     json_chars = 0
@@ -1380,7 +1395,7 @@ def _menu_rows():
         if len(rows) >= MENU_MAX_ITEMS:
             break
         entry = merged[item_id]
-        if item_id == "root" or not _menu_visible(item_id, merged, children, allowed):
+        if item_id == "root" or item_id not in visible:
             continue
         label = clamp_text(entry["label"], MENU_LABEL_CHARS)
         if not label:

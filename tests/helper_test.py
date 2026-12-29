@@ -2432,6 +2432,10 @@ class MenuCommandsTests(unittest.TestCase):
                 "[[ $(rm -rf /tmp/x) == y ]]",
                 "[[ $(omarchy-bar position; id) == top ]]",
                 "omarchy-hw-x86 --set",
+                "omarchy-hw-mt7925-bluetooth-shutdown",
+                "omarchy-hw-recover-internal-monitor",
+                "omarchy-hw-wait-camera-access",
+                "omarchy-hw-from-a-later-omarchy",
                 "grep -q -f /etc/passwd",
                 "[[ a == b && c == d || e == f ]]",
                 "[[ -d / && -d /nope || -d / ]]",
@@ -2507,6 +2511,20 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertEqual(merged["custom"]["kind"], "link")
         self.assertEqual(merged["custom"]["action"], "")
         self.assertEqual(merged["custom"]["target"], "style")
+
+    def test_submenus_that_link_back_to_each_other_finish(self):
+        loop = {"x": {"label": "X"}, "y": {"label": "Y"}}
+        for index in range(4):
+            loop["x.%d" % index] = {"label": "To Y", "target": "y"}
+            loop["y.%d" % index] = {"label": "To X", "target": "x"}
+        started = time.monotonic()
+        # Nothing in the loop ever runs anything, so none of it shows.
+        self.assertEqual(self._menu(default=loop), {})
+        loop["y.run"] = {"label": "Run", "action": "omarchy-x"}
+        self.assertEqual(set(self._menu(default=loop)), set(loop))
+        loop["y.run"]["when"] = "[[ -d /nope ]]"
+        self.assertEqual(self._menu(default=loop), {})
+        self.assertLess(time.monotonic() - started, 1)
 
     def test_breadcrumb_walks_labelled_ancestors_and_tolerates_cycles(self):
         merged = {
