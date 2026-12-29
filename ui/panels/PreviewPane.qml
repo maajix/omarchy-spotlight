@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
+import "../components"
 
 Item {
   id: pane
@@ -19,7 +20,7 @@ Item {
       width: parent.width
       text: pane.folderPath
       textFormat: Text.PlainText
-      color: pane.accent
+      color: pane.chrome.accentInk
       font.family: pane.fontFamily
       font.pixelSize: Style.font.caption
       elide: Text.ElideMiddle
@@ -38,13 +39,13 @@ Item {
         width: folderList.width
         height: Style.space(30)
         radius: Style.space(6)
-        color: index === pane.folderIndex ? Util.alpha(pane.accent, 0.16) : "transparent"
+        color: index === pane.folderIndex ? pane.chrome.accentFill : "transparent"
         Text {
           anchors.fill: parent
           anchors.leftMargin: Style.space(8)
           text: (modelData.icon || "") + "  " + modelData.title
           textFormat: Text.PlainText
-          color: index === pane.folderIndex ? pane.accent : pane.foreground
+          color: index === pane.folderIndex ? pane.chrome.accentInk : pane.foreground
           font.family: pane.fontFamily
           font.pixelSize: Style.font.subtitle
           verticalAlignment: Text.AlignVCenter
@@ -56,6 +57,10 @@ Item {
   property color foreground: Commons.Color.foreground
   property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
+  readonly property SpotlightPalette chrome: SpotlightPalette {
+    foreground: pane.foreground
+    accent: pane.accent
+  }
   property int gutter: Style.space(20)
   // A window capture only runs while the pane is on screen.
   property bool live: false
@@ -109,8 +114,7 @@ Item {
       property var block: ({})
       text: String(block.text || "")
       textFormat: Text.PlainText
-      color: pane.foreground
-      opacity: 0.5
+      color: pane.chrome.dim
       font.family: pane.fontFamily
       font.pixelSize: Style.font.caption
       elide: Text.ElideRight
@@ -123,7 +127,7 @@ Item {
       property var block: ({})
       text: String(block.text || "")
       textFormat: Text.PlainText
-      color: pane.accent
+      color: pane.chrome.accentInk
       font.family: block.mono ? Style.font.family : pane.fontFamily
       font.pixelSize: block.name ? Math.round(Style.font.display * 0.75) : Style.font.display
       font.weight: Font.DemiBold
@@ -159,8 +163,7 @@ Item {
             text: String(modelData.note || "")
             visible: text.length > 0
             textFormat: Text.PlainText
-            color: pane.foreground
-            opacity: 0.42
+            color: pane.chrome.dim
             font.family: pane.fontFamily
             font.pixelSize: Style.font.caption
             anchors.baseline: lineText.baseline
@@ -186,8 +189,7 @@ Item {
             id: fieldLabel
             text: String(modelData.label || "")
             textFormat: Text.PlainText
-            color: pane.foreground
-            opacity: 0.45
+            color: pane.chrome.dim
             font.family: pane.fontFamily
             font.pixelSize: Style.font.caption
             width: Math.round(parent.width * 0.3)
@@ -216,7 +218,7 @@ Item {
       property var block: ({})
       implicitHeight: excerpt.implicitHeight + Style.space(16)
       radius: Style.space(6)
-      color: block.mono ? Util.alpha(pane.foreground, 0.05) : "transparent"
+      color: block.mono ? pane.chrome.fill : "transparent"
       Text {
         id: excerpt
         x: parent.block.mono ? Style.space(10) : 0
@@ -224,8 +226,7 @@ Item {
         width: parent.width - x * 2
         text: String(parent.block.text || "")
         textFormat: Text.PlainText
-        color: pane.foreground
-        opacity: parent.block.mono ? 0.85 : 0.7
+        color: pane.chrome.secondary
         font.family: parent.block.mono ? Style.font.family : pane.fontFamily
         font.pixelSize: Style.font.caption
         wrapMode: parent.block.mono ? Text.WrapAnywhere : Text.Wrap
@@ -267,8 +268,7 @@ Item {
         visible: picture.status === Image.Error
         text: "Image could not be loaded"
         textFormat: Text.PlainText
-        color: pane.foreground
-        opacity: 0.4
+        color: pane.chrome.dim
         font.family: pane.fontFamily
         font.pixelSize: Style.font.caption
       }
@@ -283,7 +283,7 @@ Item {
         ? capture.sourceSize.height / capture.sourceSize.width : 0.6
       implicitHeight: Math.min(Style.space(140), width * aspect)
       radius: Style.space(6)
-      color: Util.alpha(pane.foreground, 0.05)
+      color: pane.chrome.fill
       clip: true
       ScreencopyView {
         id: capture
@@ -298,8 +298,7 @@ Item {
         visible: !capture.hasContent
         text: "No preview"
         textFormat: Text.PlainText
-        color: pane.foreground
-        opacity: 0.4
+        color: pane.chrome.dim
         font.family: pane.fontFamily
         font.pixelSize: Style.font.caption
       }
@@ -313,8 +312,7 @@ Item {
       topPadding: Style.space(4)
       text: String(block.text || "")
       textFormat: Text.PlainText
-      color: pane.foreground
-      opacity: 0.45
+      color: pane.chrome.dim
       font.family: pane.fontFamily
       font.pixelSize: Style.font.caption
       wrapMode: Text.WrapAnywhere
@@ -329,8 +327,7 @@ Item {
       property var block: ({})
       text: String(block.text || "")
       textFormat: Text.PlainText
-      color: pane.foreground
-      opacity: 0.4
+      color: pane.chrome.dim
       font.family: pane.fontFamily
       font.pixelSize: Style.font.caption
       font.italic: true

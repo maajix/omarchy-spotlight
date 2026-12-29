@@ -196,7 +196,7 @@ FocusScope {
             : "Changes save as you make them."
           textFormat: Text.PlainText
           elide: Text.ElideRight
-          color: panel.saveFailed ? Commons.Color.urgent : panel.dim
+          color: panel.saveFailed ? panel.chrome.error : panel.dim
           font.family: panel.fontFamily
           font.pixelSize: Style.font.caption
         }

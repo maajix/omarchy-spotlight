@@ -60,9 +60,9 @@ ColumnLayout {
     Layout.fillWidth: true
     implicitHeight: 300
     radius: 18
-    color: "#111d30"
+    color: map.chrome.surface
     border.width: 1
-    border.color: "#49607a"
+    border.color: map.chrome.lineHot
     clip: true
 
     Image {
@@ -81,7 +81,7 @@ ColumnLayout {
       anchors.centerIn: parent
       visible: map.approved && mapImage.status !== Image.Ready
       text: (mapImage.status === Image.Error || (request.item && request.item.finished && !request.item.thumbnail)) ? "Map preview unavailable" : "Loading map…"
-      color: "#bbccdf"
+      color: map.chrome.secondary
       font.family: "sans-serif"
       font.pixelSize: Style.font.body
     }
@@ -101,7 +101,7 @@ ColumnLayout {
       Text {
         text: "Loading a preview sends these coordinates to mapmap.ai"
         textFormat: Text.PlainText
-        color: "#bbccdf"
+        color: map.chrome.secondary
         font.family: "sans-serif"
         font.pixelSize: Style.font.body
       }
@@ -120,9 +120,9 @@ ColumnLayout {
       width: Math.min(preview.width - 40, titleText.implicitWidth + 34)
       height: 44
       radius: 12
-      color: "#dc111c2d"
+      color: map.chrome.surface
       border.width: 1
-      border.color: "#52718d"
+      border.color: map.chrome.lineHot
 
       RowLayout {
         anchors.fill: parent
@@ -131,7 +131,7 @@ ColumnLayout {
         spacing: 8
         Text {
           text: "󰍎"
-          color: "#9fd6ff"
+          color: map.chrome.accentInk
           font.family: map.chrome.fontFamily
           font.pixelSize: Style.font.subtitle + 2
         }
@@ -140,7 +140,7 @@ ColumnLayout {
           Layout.fillWidth: true
           text: map.artifact.title
           textFormat: Text.PlainText
-          color: "#f3f8ff"
+          color: map.chrome.foreground
           font.family: "sans-serif"
           font.pixelSize: Style.font.subtitle
           font.bold: true
@@ -166,7 +166,7 @@ ColumnLayout {
     TextButton {
       chrome: map.chrome
       text: "Open in OpenStreetMap ↗"
-      color: "#bfe4ff"
+      color: map.chrome.accentInk
       font.family: "sans-serif"
       onClicked: map.openRequested(map.openUrl)
     }

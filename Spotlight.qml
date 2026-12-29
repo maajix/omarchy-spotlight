@@ -413,13 +413,17 @@ Item {
   // menu styles this too.
   readonly property color foreground: Commons.Color.menu.text
   readonly property color accent: Commons.Color.accent
+  readonly property SpotlightPalette chrome: SpotlightPalette {
+    foreground: root.foreground
+    accent: root.accent
+  }
   // Use the settings draft so the card previews changes during a queued write.
   readonly property color glassBackground: Util.alpha(Commons.Color.menu.background, settingsPanel.draft.cardOpacity)
   readonly property color glassBorder: Util.alpha(Commons.Color.foreground, 0.09)
-  readonly property color glassSheen: Util.alpha("#ffffff", 0.07)
+  readonly property color glassSheen: Util.alpha(Commons.Color.foreground, 0.07)
   readonly property color scrim: Util.alpha(Commons.Color.menu.scrim, 0.25)
-  readonly property color selectedBackground: Util.alpha(Commons.Color.foreground, 0.12)
-  readonly property color selectedText: Commons.Color.menu.selectedText
+  readonly property color selectedBackground: root.chrome.selectedFill
+  readonly property color selectedText: root.chrome.selectedText
   readonly property color dividerColor: Util.alpha(Commons.Color.foreground, 0.06)
   readonly property string fontFamily: Style.font.menuFamily
 
@@ -3282,8 +3286,7 @@ Item {
             visible: input.text.length === 0
             text: "Search for apps and commands…"
             textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.38
+            color: root.chrome.dim
             font.family: input.font.family
             font.pixelSize: input.font.pixelSize
             verticalAlignment: Text.AlignVCenter
@@ -3450,8 +3453,7 @@ Item {
               text: parent.section
               textFormat: Text.PlainText
               elide: Text.ElideRight
-              color: root.foreground
-              opacity: 0.5
+              color: root.chrome.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               anchors.left: parent.left
@@ -3497,7 +3499,7 @@ Item {
               anchors.rightMargin: root.listPadding
               radius: root.rowRadius
               color: resultRow.armed
-                ? Util.alpha(Commons.Color.urgent, 0.22)
+                ? root.chrome.armedFill
                 : (resultRow.hasCursor ? root.selectedBackground : "transparent")
             }
 
@@ -3551,8 +3553,7 @@ Item {
               visible: !rowSwitch.visible
               text: resultRow.armed ? "Press ↵ again to confirm" : resultRow.rowAccessory
               textFormat: Text.PlainText
-              color: resultRow.armed ? Commons.Color.urgent : root.foreground
-              opacity: resultRow.armed ? 1 : 0.38
+              color: resultRow.armed ? root.chrome.error : root.chrome.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
               anchors.right: rowSurface.right
@@ -3586,8 +3587,7 @@ Item {
                 text: resultRow.rowSubtitle
                 textFormat: Text.PlainText
                 visible: resultRow.rowSubtitle.length > 0 && parent.width - titleText.width > Style.space(60)
-                color: root.foreground
-                opacity: 0.42
+                color: root.chrome.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
                 elide: Text.ElideRight
@@ -3693,8 +3693,7 @@ Item {
         Text {
           text: root.settingsSaveFailed ? "Settings not saved" : "󰣇  Omarchy"
           textFormat: Text.PlainText
-          color: root.settingsSaveFailed ? Commons.Color.urgent : root.foreground
-          opacity: root.settingsSaveFailed ? 1 : 0.35
+          color: root.settingsSaveFailed ? root.chrome.error : root.chrome.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           anchors.left: parent.left
@@ -3716,8 +3715,7 @@ Item {
             visible: !root.aiActive && root.previewShown && sel !== null && sel !== undefined
               && sel.kind === "file" && sel.accessory === "Folder"
             textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.55
+            color: root.chrome.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
           }
@@ -3727,8 +3725,7 @@ Item {
             text: sel && sel.primaryLabel ? "↵  " + root.primaryLabelFor(sel) : ""
             visible: !root.aiActive && text.length > 0
             textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.55
+            color: root.chrome.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
           }
@@ -3738,8 +3735,7 @@ Item {
             text: sel && sel.secondaryLabel ? "⇧↵  " + sel.secondaryLabel : ""
             visible: !root.aiActive && text.length > 0
             textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.4
+            color: root.chrome.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
           }
@@ -3748,8 +3744,7 @@ Item {
             text: root.copyPathTarget() !== "" ? "⌃C  Copy path" : ""
             visible: !root.aiActive && text.length > 0
             textFormat: Text.PlainText
-            color: root.foreground
-            opacity: 0.4
+            color: root.chrome.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
           }

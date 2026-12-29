@@ -9,7 +9,7 @@ Rectangle {
   property string label: "terminal"
   signal copyRequested(string value)
   radius: Style.space(8)
-  color: "#171b20"
+  color: card.chrome.surface
   border.width: 1
   border.color: card.chrome.lineFocus
   implicitHeight: contents.implicitHeight + Style.space(22)
@@ -27,7 +27,7 @@ Rectangle {
         Layout.fillWidth: true
         text: "󰆍  " + card.label
         textFormat: Text.PlainText
-        color: "#b5bac1"
+        color: card.chrome.dim
         font.family: "monospace"
         font.pixelSize: Style.font.caption
       }
@@ -35,7 +35,7 @@ Rectangle {
         implicitWidth: actionLabel.implicitWidth + Style.space(16)
         implicitHeight: Style.space(26)
         radius: Style.space(5)
-        color: actionMouse.containsMouse || activeFocus ? "#303844" : "#222a34"
+        color: actionMouse.containsMouse || activeFocus ? card.chrome.fillHot : card.chrome.fill
         border.width: 1
         border.color: card.chrome.lineFocus
         activeFocusOnTab: true
@@ -47,7 +47,7 @@ Rectangle {
           id: actionLabel
           anchors.centerIn: parent
           text: "󰆏  Copy"
-          color: "#c3d7e9"
+          color: card.chrome.accentInk
           font.family: card.chrome.fontFamily
           font.pixelSize: Style.font.caption
         }
@@ -69,7 +69,7 @@ Rectangle {
       readOnly: true
       selectByMouse: true
       wrapMode: TextEdit.WrapAnywhere
-      color: "#dce4e8"
+      color: card.chrome.foreground
       font.family: "monospace"
       font.pixelSize: Style.font.body
     }

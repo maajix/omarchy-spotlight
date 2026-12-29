@@ -57,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix="spotlight-preview-") as directory:
     directory = Path(directory)
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
     (directory / "ui").symlink_to(ROOT / "ui")
+    (directory / "lib").symlink_to(ROOT / "lib")
     (directory / "shell.qml").write_text('''import Quickshell
 import QtQuick
 import QtQuick.Window

@@ -29,8 +29,8 @@ ArtifactCard {
           width: group.columnWidth
           height: group.height
           radius: 16
-          color: modelData.recommended ? "#244d94dd" : "#08ffffff"
-          border.color: modelData.recommended ? "#7097cfff" : "#20ffffff"
+          color: modelData.recommended ? comparisonCard.chrome.accentFill : comparisonCard.chrome.fill
+          border.color: modelData.recommended ? comparisonCard.chrome.lineFocus : comparisonCard.chrome.line
         }
       }
 
@@ -62,12 +62,12 @@ ArtifactCard {
               implicitWidth: statusLabel.implicitWidth + 18
               implicitHeight: 24
               radius: 12
-              color: cell.modelData.text === "SUGGESTED PICK" ? "#3078baff" : "#12ffffff"
+              color: comparisonCard.chrome.background
               ArtifactText {
                 id: statusLabel
                 anchors.centerIn: parent
                 text: cell.modelData.text === "SUGGESTED PICK" ? "✓ Suggested pick" : "Option"
-                color: cell.modelData.text === "SUGGESTED PICK" ? "#c5e6ff" : comparisonCard.secondaryText
+                color: cell.modelData.text === "SUGGESTED PICK" ? comparisonCard.chrome.accentInk : comparisonCard.secondaryText
                 font.pixelSize: Style.font.caption + 1
                 font.weight: Font.Medium
               }
@@ -94,7 +94,7 @@ ArtifactCard {
               font.weight: ["name", "section"].indexOf(cell.modelData.kind) >= 0 ? Font.DemiBold : Font.Normal
               color: cell.modelData.kind === "price" || cell.modelData.kind === "summary"
                 ? comparisonCard.secondaryText : cell.modelData.kind === "section"
-                ? comparisonCard.mutedText : "#f5f9ff"
+                ? comparisonCard.mutedText : comparisonCard.chrome.foreground
             }
 
             Rectangle {
@@ -103,7 +103,7 @@ ArtifactCard {
               Layout.rightMargin: 16
               visible: cell.modelData.kind === "divider"
               implicitHeight: 1
-              color: "#20ffffff"
+              color: comparisonCard.chrome.line
             }
 
             RowLayout {
@@ -117,18 +117,18 @@ ArtifactCard {
                 implicitWidth: 18
                 implicitHeight: 18
                 radius: 9
-                color: cell.modelData.kind === "pros" ? "#2077d9ba" : "#20f5b881"
+                color: comparisonCard.chrome.background
                 ArtifactText {
                   anchors.centerIn: parent
                   text: cell.modelData.kind === "pros" ? "✓" : "−"
                   font.pixelSize: Style.font.caption + 1
-                  color: cell.modelData.kind === "pros" ? "#9ce9d1" : "#ffd1a1"
+                  color: cell.modelData.kind === "pros" ? comparisonCard.chrome.success : comparisonCard.chrome.warning
                 }
               }
               ArtifactText {
                 Layout.fillWidth: true
                 text: cell.modelData.text
-                color: cell.modelData.kind === "pros" ? "#f5f9ff" : comparisonCard.secondaryText
+                color: cell.modelData.kind === "pros" ? comparisonCard.chrome.foreground : comparisonCard.secondaryText
               }
             }
 
@@ -137,7 +137,7 @@ ArtifactCard {
               visible: cell.modelData.kind === "source" && cell.modelData.text !== ""
               chrome: comparisonCard.actionChrome
               text: "Source ↗"
-              color: "#a8d6ff"
+              color: comparisonCard.chrome.accentInk
               font.family: "sans-serif"
               onClicked: comparisonCard.openRequested(cell.modelData.text)
             }

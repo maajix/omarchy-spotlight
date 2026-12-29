@@ -16,19 +16,19 @@ test("AI markdown keeps lists and tables together but spaces paragraphs and head
 })
 
 test("inline commands keep surrounding typography and escape their content", () => {
-  assert.equal(AiMarkdown.highlightInlineCode("Use `scp <a&b>` now"),
+  assert.equal(AiMarkdown.highlightInlineCode("Use `scp <a&b>` now", "#a6d2ff"),
     'Use <span style="color:#a6d2ff">scp &lt;a&amp;b&gt;</span> now')
-  assert.equal(AiMarkdown.highlightInlineCode("## Was ist `scp`?"), "## Was ist scp?")
+  assert.equal(AiMarkdown.highlightInlineCode("## Was ist `scp`?", "#a6d2ff"), "## Was ist scp?")
 })
 
 test("markdown links get a readable color without changing their target", () => {
-  assert.equal(AiMarkdown.highlightInlineCode("Quelle: [WetterOnline](https://example.org/a?x=1&y=2)"),
+  assert.equal(AiMarkdown.highlightInlineCode("Quelle: [WetterOnline](https://example.org/a?x=1&y=2)", "#a6d2ff"),
     'Quelle: <a href="https://example.org/a?x=1&amp;y=2" style="color:#a6d2ff; text-decoration:underline">WetterOnline</a>')
 })
 
 test("links preserve exclamation marks and still escape HTML attributes", () => {
   for (const prefix of ["Quelle: ", "## "]) {
-    const output = AiMarkdown.highlightInlineCode(prefix + '[Maps](https://maps.google.com/data=!3m1!4b1?x=1&y="two")![x](https://example.org/image)')
+    const output = AiMarkdown.highlightInlineCode(prefix + '[Maps](https://maps.google.com/data=!3m1!4b1?x=1&y="two")![x](https://example.org/image)', "#a6d2ff")
     assert.ok(output.includes('href="https://maps.google.com/data=!3m1!4b1?x=1&amp;y=&quot;two&quot;"'))
     assert.ok(output.includes('&#33;<a href="https://example.org/image"'))
     assert.doesNotMatch(output, /!\[|<img/i)
@@ -43,7 +43,7 @@ test("provider images and HTML cannot trigger automatic requests", () => {
     '`![x](https://example.org/a)`', '<img src="https://example.org/a">',
     '<IMG SRC="file:///etc/passwd">', '## `![x](https://example.org/a)`'
   ]) {
-    const output = AiMarkdown.highlightInlineCode(input)
+    const output = AiMarkdown.highlightInlineCode(input, "#a6d2ff")
     assert.doesNotMatch(output, /!\[|<img/i, input)
   }
 })
@@ -86,7 +86,7 @@ test("hostile answers split and highlight in linear time", () => {
   for (const input of ["```x\n".repeat(4096), "[".repeat(16384), "[a](https://" + "a".repeat(16384), "a\n\n".repeat(5461)]) {
     const started = Date.now()
     AiMarkdown.split(input).forEach(part => AiMarkdown.highlightInlineCode(part.text))
-    AiMarkdown.highlightInlineCode(input)
+    AiMarkdown.highlightInlineCode(input, "#a6d2ff")
     assert.ok(Date.now() - started < 250, JSON.stringify(input.slice(0, 12)) + " took " + (Date.now() - started) + " ms")
   }
 })

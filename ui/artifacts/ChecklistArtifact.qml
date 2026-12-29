@@ -41,12 +41,12 @@ ArtifactCard {
       Layout.fillWidth: true
       implicitHeight: 6
       radius: 3
-      color: "#22ffffff"
+      color: checklistCard.chrome.line
       Rectangle {
         width: parent.width * checklistCard.completed.length / checklistCard.artifact.items.length
         height: parent.height
         radius: 3
-        color: "#8bdcd2"
+        color: checklistCard.chrome.success
         Behavior on width { NumberAnimation { duration: 140 } }
       }
     }
@@ -65,8 +65,8 @@ ArtifactCard {
         Layout.fillWidth: true
         implicitHeight: Math.max(30, details.implicitHeight) + 24
         radius: 12
-        color: activeFocus || pointer.containsMouse ? "#1cffffff" : "#0cffffff"
-        border.color: activeFocus ? "#a6d6ff" : "transparent"
+        color: activeFocus || pointer.containsMouse ? checklistCard.chrome.fillHot : checklistCard.chrome.fill
+        border.color: activeFocus ? checklistCard.chrome.accentInk : "transparent"
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
         Accessible.name: modelData.title
@@ -84,13 +84,13 @@ ArtifactCard {
             Layout.preferredWidth: 26
             Layout.preferredHeight: 26
             radius: 13
-            color: task.done ? "#8bdcd2" : "transparent"
-            border.color: task.done ? "#8bdcd2" : "#7796b7"
+            color: task.done ? checklistCard.chrome.success : "transparent"
+            border.color: task.done ? checklistCard.chrome.success : checklistCard.chrome.dim
             border.width: 1.5
             ArtifactText {
               anchors.centerIn: parent
               text: task.done ? "✓" : ""
-              color: "#183445"
+              color: checklistCard.chrome.background
               font.weight: Font.Bold
             }
           }
@@ -103,7 +103,7 @@ ArtifactCard {
               text: task.modelData.title
               font.weight: Font.DemiBold
               font.strikeout: task.done
-              color: task.done ? checklistCard.mutedText : "#f2f7fc"
+              color: task.done ? checklistCard.mutedText : checklistCard.chrome.foreground
             }
             ArtifactText {
               Layout.fillWidth: true

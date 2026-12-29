@@ -6,16 +6,18 @@ import "../components"
 Rectangle {
   id: card
   required property var artifact
+  required property SpotlightPalette chrome
   default property alias contents: body.data
   property string subtitle: ""
   property string sourceUrl: ""
   property string retrievedAt: ""
   property string glyph: ""
-  readonly property color secondaryText: "#c4d5e8"
-  readonly property color mutedText: "#a5bdd7"
+  readonly property color secondaryText: card.chrome.secondary
+  readonly property color mutedText: card.chrome.dim
   readonly property SpotlightPalette actionChrome: SpotlightPalette {
-    foreground: "#e8f3ff"
-    accent: "#9bd2ff"
+    foreground: card.chrome.foreground
+    accent: card.chrome.accent
+    named: card.chrome.named
     fontFamily: "sans-serif"
     rowRadius: 16
   }
@@ -25,12 +27,8 @@ Rectangle {
   implicitHeight: layout.implicitHeight + 40
   radius: 20
   clip: true
-  gradient: Gradient {
-    GradientStop { position: 0; color: "#304661" }
-    GradientStop { position: 0.55; color: "#253951" }
-    GradientStop { position: 1; color: "#19283d" }
-  }
-  border.color: "#526883"
+  gradient: card.chrome.cardGradient
+  border.color: card.chrome.lineHot
   border.width: 1
 
   data: [Rectangle {
@@ -38,7 +36,7 @@ Rectangle {
     width: 320
     height: 320
     radius: 160
-    color: "#0a9acbff"
+    color: card.chrome.glow
   }, ColumnLayout {
     id: layout
     anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
@@ -56,7 +54,7 @@ Rectangle {
           glyph: card.glyph
           size: 32
           radius: 10
-          color: "#14ffffff"
+          color: card.chrome.fillHot
         }
         ArtifactText {
           Layout.fillWidth: true
@@ -93,7 +91,7 @@ Rectangle {
         visible: card.sourceUrl !== ""
         chrome: card.actionChrome
         text: card.sourceUrl.split("/")[2] + " ↗"
-        color: "#a8d6ff"
+        color: card.chrome.accentInk
         font.family: "sans-serif"
         onClicked: card.openRequested(card.sourceUrl)
       }
