@@ -6,6 +6,7 @@ import qs.Commons as Commons
 import "../components"
 import "../artifacts"
 import "../../lib/AiMarkdown.js" as AiMarkdown
+import "../../lib/ThemeColors.js" as ThemeColors
 
 Item {
   id: panel
@@ -77,10 +78,24 @@ Item {
     foreground: panel.foreground
     accent: panel.accent
     fontFamily: panel.fontFamily
+    named: panel.themeColors
   }
-  readonly property color bodyColor: {
-    var bg = Commons.Color.menu.background
-    return bg.r * 0.21 + bg.g * 0.72 + bg.b * 0.07 < 0.5 ? "#f2f0ed" : "#242225"
+  FileView {
+    id: themeFile
+    path: Commons.Color.currentThemePath + "/colors.toml"
+    blockAllReads: true
+    printErrors: false
+  }
+  // Assigned, not bound: textChanged arrives late, leaving the old theme's green
+  // on the new theme's surfaces until then.
+  property var themeColors: ThemeColors.parse(themeFile.text())
+  Connections {
+    target: Commons.Color
+    // The shell pushes a new theme once its files are in place.
+    function onShellValuesChanged() {
+      themeFile.reload()
+      panel.themeColors = ThemeColors.parse(themeFile.text())
+    }
   }
 
   function focusFirst() { backButton.forceActiveFocus() }
@@ -147,7 +162,7 @@ Item {
         Text {
           Layout.fillWidth: true
           text: panel.busy ? "THINKING" : "ERROR"
-          color: panel.busy ? panel.accent : Commons.Color.urgent
+          color: panel.busy ? panel.chrome.accentInk : panel.chrome.error
           font.family: panel.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -167,7 +182,7 @@ Item {
         text: panel.busy ? (panel.progress || "Starting…") : panel.error
         textFormat: Text.PlainText
         visible: panel.busy || panel.error !== ""
-        color: panel.error ? Commons.Color.urgent : panel.bodyColor
+        color: panel.error ? panel.chrome.error : panel.chrome.foreground
         font.family: "sans-serif"
         font.pixelSize: Style.font.body + 1
         wrapMode: Text.WordWrap
@@ -179,7 +194,7 @@ Item {
         Text {
           Layout.fillWidth: true
           text: "ANSWER"
-          color: panel.accent
+          color: panel.chrome.accentInk
           font.family: panel.fontFamily
           font.pixelSize: Style.font.caption
           font.bold: true
@@ -204,12 +219,12 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: contentHeight
             visible: modelData.type === "markdown"
-            text: visible ? AiMarkdown.highlightInlineCode(modelData.text) : ""
+            text: visible ? AiMarkdown.highlightInlineCode(modelData.text, panel.chrome.tokens.accentInk) : ""
             textFormat: TextEdit.MarkdownText
             readOnly: true
             selectByMouse: true
             wrapMode: TextEdit.Wrap
-            color: panel.bodyColor
+            color: panel.chrome.foreground
             font.family: "sans-serif"
             font.pixelSize: Style.font.body + 1
             onLinkActivated: function(link) {
@@ -235,7 +250,7 @@ Item {
           Layout.fillWidth: true
           text: modelData
           textFormat: Text.PlainText
-          color: panel.bodyColor
+          color: panel.chrome.foreground
           font.family: "sans-serif"
           font.pixelSize: Style.font.body
           wrapMode: Text.WordWrap
@@ -271,7 +286,7 @@ Item {
             Layout.fillWidth: true
             text: "COMMAND " + (index + 1)
             textFormat: Text.PlainText
-            color: panel.accent
+            color: panel.chrome.accentInk
             font.family: panel.fontFamily
             font.pixelSize: Style.font.caption
             font.bold: true
@@ -281,7 +296,7 @@ Item {
             Layout.fillWidth: true
             text: modelData.explanation
             textFormat: Text.PlainText
-            color: panel.bodyColor
+            color: panel.chrome.foreground
             font.family: "sans-serif"
             font.pixelSize: Style.font.body + 1
             wrapMode: Text.WordWrap

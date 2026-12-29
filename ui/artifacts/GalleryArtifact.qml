@@ -104,8 +104,8 @@ ArtifactCard {
         Layout.fillHeight: true
         implicitHeight: details.implicitHeight + 28
         radius: 16
-        color: "#12ffffff"
-        border.color: "#20ffffff"
+        color: gallery.chrome.fill
+        border.color: gallery.chrome.line
         ColumnLayout {
           id: details
           anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
@@ -114,7 +114,7 @@ ArtifactCard {
             Layout.fillWidth: true
             implicitHeight: Math.round(width * 0.75)
             radius: 12
-            color: "#152437"
+            color: gallery.chrome.background
             clip: true
             Image {
               id: picture

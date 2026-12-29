@@ -16,8 +16,8 @@ ArtifactCard {
       Layout.fillWidth: true
       implicitHeight: details.implicitHeight + 32
       radius: 16
-      color: "#10ffffff"
-      border.color: "#1bffffff"
+      color: placesCard.chrome.fill
+      border.color: placesCard.chrome.line
       ColumnLayout {
         id: details
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
@@ -45,12 +45,12 @@ ArtifactCard {
             implicitWidth: rating.implicitWidth + 20
             implicitHeight: 30
             radius: 15
-            color: "#20ffcd76"
+            color: placesCard.chrome.wash(placesCard.chrome.warning)
             ArtifactText {
               id: rating
               anchors.centerIn: parent
               text: venue.modelData.rating !== null ? "★ " + venue.modelData.rating.toFixed(1) + " / 5" : ""
-              color: "#ffdb9e"
+              color: placesCard.chrome.warning
               font.weight: Font.DemiBold
             }
           }

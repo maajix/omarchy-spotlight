@@ -37,6 +37,12 @@ field into the `artifacts` list in `ai_result()`.
    frame, title, source footer and content layout, and `ArtifactText` for
    consistent typography. The shared frame supplies the gradient and spacing;
    set `glyph` for a header icon and use its `actionChrome` for buttons.
+   Take every colour from the card's `chrome` (`SpotlightPalette`), so it
+   follows the active theme: `foreground`, `secondary` and `dim` for text,
+   `accentInk`, `success`, `warning` and `error` for coloured text and marks,
+   and `fill`, `line` and `wash(color)` behind them. `lib/ThemeColors.js`
+   derives these and keeps them readable on every wash. Fixed colours are for
+   data only, such as palette swatches. Repaint a `Canvas` on `tokensChanged`.
    It receives validated `artifact` data, reports its
    `implicitHeight`, and emits `openRequested(url)` for user-clicked links.
    Emit `copyRequested(value)` for clipboard actions. Register the type once in

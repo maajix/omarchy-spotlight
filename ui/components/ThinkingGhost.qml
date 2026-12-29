@@ -1,9 +1,10 @@
 import QtQuick
+import qs.Commons as Commons
 
 // Painted once; drift and breath animate the texture instead of repainting.
 Item {
   id: ghost
-  property color tint: "#9bd2ff"
+  property color tint: Commons.Color.accent
   property real drift: 0
   property real breath: 1
   Accessible.ignored: true

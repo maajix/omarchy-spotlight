@@ -27,7 +27,7 @@ ArtifactCard {
         implicitHeight: 138
         radius: 14
         color: modelData.hex
-        border.color: activeFocus || hover.containsMouse ? "#ffffff" : "#30ffffff"
+        border.color: activeFocus || hover.containsMouse ? paletteCard.chrome.foreground : paletteCard.chrome.lineHot
         border.width: activeFocus || hover.containsMouse ? 2 : 1
         activeFocusOnTab: true
         Keys.onReturnPressed: paletteCard.copyRequested(modelData.hex)
@@ -68,7 +68,7 @@ ArtifactCard {
     implicitHeight: 78
     radius: 14
     color: paletteCard.artifact.colors[0].hex
-    border.color: "#30ffffff"
+    border.color: paletteCard.chrome.lineHot
     RowLayout {
       anchors.fill: parent
       anchors.margins: 14
