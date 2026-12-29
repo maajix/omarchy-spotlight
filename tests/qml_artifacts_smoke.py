@@ -1,7 +1,4 @@
-"""Compile and lay out all fixture cards using the installed Quickshell runtime.
-
-Run: python3 tests/qml_artifacts_smoke.py
-"""
+import base64
 import json
 import os
 from pathlib import Path
@@ -10,20 +7,40 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 fixtures = json.loads((ROOT / "tests/artifact-fixtures.json").read_text())
+fixtures.append({"type": "map", "title": "Test location", "latitude": 52.52,
+                 "longitude": 13.405, "zoom": 12})
 with tempfile.TemporaryDirectory(prefix="spotlight-qml-check-") as directory:
     directory = Path(directory)
     image = directory / "preview.jpg"
     subprocess.run(["magick", "-size", "320x180", "gradient:#234b68-#9be4ef", str(image)], check=True, timeout=5)
+    (directory / "bin").mkdir()
+    payload = json.dumps({"ok": True, "thumbnail": base64.b64encode(image.read_bytes()).decode()})
     portrait = directory / "portrait.jpg"
     subprocess.run(["magick", "-size", "180x320", "gradient:#234b68-#9be4ef", str(portrait)], check=True, timeout=5)
+    calls = directory / "calls"
+    # Answers only when the request arrives over stdin, never in argv, and logs
+    # each call so the test can prove nothing was fetched before consent.
+    (directory / "bin/spotlight-helper").write_text(
+        "import json, sys\n"
+        "argv, request = sys.argv[1:], json.loads(sys.stdin.read() or 'null')\n"
+        "open(" + repr(str(calls)) + ", 'a').write(json.dumps(argv) + '\\n')\n"
+        "if argv == ['map-preview'] and request == {'latitude': 52.52, 'longitude': 13.405, 'zoom': 12}:\n"
+        "    print(" + repr(payload) + ")\n"
+        "elif argv == ['gallery-preview'] and request and request.get('imageUrls'):\n"
+        "    print(json.dumps({'ok': True, 'images': [{'id': 'a' * 64, 'error': '', 'previewUrl': "
+        + repr(portrait.as_uri()) + " if index == 0 else " + repr(image.as_uri()) + "}"
+        " for index in range(len(request['imageUrls']))]}))\n"
+        "else:\n"
+        "    print('{\"ok\": false}')\n")
     for fixture in fixtures:
         if fixture["type"] == "gallery":
-            for index, entry in enumerate(fixture["images"]):
-                entry["previewUrl"] = (portrait if index == 0 else image).as_uri()
+            for entry in fixture["images"]:
+                entry["previewUrl"] = image.as_uri()
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
     (directory / "ui").symlink_to(ROOT / "ui")
     (directory / "lib").symlink_to(ROOT / "lib")
     (directory / "shell.qml").write_text('''import Quickshell
+import Quickshell.Io
 import QtQuick
 import QtQuick.Window
 import "ui/artifacts"
@@ -32,11 +49,21 @@ import "ui/panels"
 ShellRoot {
   id: root
   property SpotlightPalette chrome: SpotlightPalette {}
+  function calls() { callLog.reload(); return callLog.loaded ? callLog.text() : "" }
   function button(item, text) {
     if (item.text === text && typeof item.clicked === "function") return item
     var children = item.children || []
     for (var i = 0; i < children.length; i++) {
       var found = button(children[i], text)
+      if (found) return found
+    }
+    return null
+  }
+  function mapImage(item) {
+    if (item.objectName === "map-preview-image") return item
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) {
+      var found = mapImage(children[i])
       if (found) return found
     }
     return null
@@ -71,6 +98,12 @@ ShellRoot {
     }
     var children = item.children || []
     for (var i = 0; i < children.length; i++) checkComparisonRows(children[i], host, positions)
+  }
+  function checkNoGalleryPreview(item) {
+    if (item.objectName === "gallery-preview" && String(item.source) !== "")
+      throw new Error("Gallery preview loaded before consent")
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) checkNoGalleryPreview(children[i])
   }
   function checkGalleryPreviews(item) {
     if (item.objectName === "gallery-preview") {
@@ -111,6 +144,7 @@ ShellRoot {
       busy: true
       result: {"kind": "answer", "text": "", "commands": [], "artifacts": [{"type": "checklist", "id": "fixture-migration", "title": "Server migration", "note": "Suggested preparation. Check off tasks as you finish them.", "sourceUrl": "", "retrievedAt": "", "items": [{"title": "Verify backups", "description": "Create a fresh backup and test restoring a small file."}, {"title": "Plan the maintenance window", "description": "Notify users and record the expected downtime."}, {"title": "Prepare rollback", "description": "Keep the old server available until verification is complete."}]}]}
     }
+    FileView { id: callLog; path: "' + str(calls) + '"; blockLoading: true; printErrors: false }
     Timer {
       property int stage: 0
       property var saved: null
@@ -122,6 +156,26 @@ ShellRoot {
           var height = cards.itemAt(i).implicitHeight
           if (!isFinite(height) || height <= 0) throw new Error("Card failed to lay out: " + i)
           var host = cards.itemAt(i)
+          if (stage === 0 && host.artifact.type === "gallery") {
+            root.checkNoGalleryPreview(host)
+            if (root.calls() !== "") throw new Error("Helper ran before consent: " + root.calls())
+            root.button(host, "Load previews").clicked()
+          }
+          if (stage === 0 && host.artifact.type === "map") {
+            var image = root.mapImage(host)
+            if (!image || String(image.source) !== "") throw new Error("Map loaded before consent")
+            root.button(host, "Load map preview").clicked()
+            if (String(image.source).startsWith("http"))
+              throw new Error("Remote image passed to Qt")
+          }
+          if (stage === 1 && host.artifact.type === "map") {
+            var image = root.mapImage(host)
+            if (!String(image.source).startsWith("data:image/jpeg;base64,"))
+              throw new Error("Validated map thumbnail missing")
+            host.artifact = {"type": "map", "title": "Other location", "latitude": 48.14,
+                             "longitude": 11.58, "zoom": 11}
+            if (String(image.source) !== "") throw new Error("Map consent carried to another location")
+          }
           if (stage === 1 && host.artifact.type === "gallery") {
             root.checkGalleryPreviews(host)
             if (host.lastAction) throw new Error("Gallery applied without a click")
@@ -175,6 +229,17 @@ ShellRoot {
           if (restored.completed.length) throw new Error("Checklist reset failed")
           for (var n = 0; n < 40; n++) probe.setChecklistProgress("fixture-" + n, [0])
           if (Object.keys(probe.checklistProgress).length !== 32) throw new Error("Checklist state is unbounded")
+          if (probe.checklistProgress["fixture-7"] !== undefined || probe.checklistProgress["fixture-8"] === undefined)
+            throw new Error("Checklist state did not drop the oldest entries")
+          for (var g = 0; g < 40; g++) probe.setGalleryStatus("image-" + g, "status " + g)
+          if (Object.keys(probe.galleryActions).length !== 16) throw new Error("Gallery status is unbounded")
+          if (probe.galleryActions["image-23"] !== undefined || probe.galleryActions["image-24"] !== "status 24"
+              || probe.galleryActions["image-39"] !== "status 39")
+            throw new Error("Gallery status did not drop the oldest entries")
+          probe.setGalleryStatus("image-24", "again")
+          probe.setGalleryStatus("image-40", "new")
+          if (probe.galleryActions["image-24"] !== "again" || probe.galleryActions["image-25"] !== undefined)
+            throw new Error("Gallery status did not refresh a repeated identity as the newest")
           console.log("ARTIFACT_SMOKE_OK", cards.count)
           Qt.quit()
         }

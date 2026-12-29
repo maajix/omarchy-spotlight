@@ -1,10 +1,8 @@
 import QtQuick
 import qs.Commons
 
-// Bounded integer control: minus, value, plus. A slider would need a drag to
-// land on an exact number and every one of these settings is a small count
-// the user picks deliberately, so the two buttons are the whole interaction.
-// Left/Right work while it holds focus.
+// Two buttons rather than a slider: a drag cannot land on an exact number and
+// these are small counts picked deliberately.
 Rectangle {
   id: stepper
 

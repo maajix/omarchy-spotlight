@@ -12,6 +12,8 @@ node --test
 - Python tests cover the helper, including file and folder access, system views, AI responses and artifact validation.
 - Node tests cover query parsing, ranking, previews, folder navigation and launch arguments. Run a single file with `node --test tests/open.test.js`.
 
+Mutation testing (Stryker, `lib/*.js`) runs weekly on GitHub Actions. Locally, `npm ci && npm run mutate` is CPU-heavy (a full run takes about 40 minutes on 8 cores); re-runs skip unchanged code, so add `-- --force` after changing only tests.
+
 CI also validates the manifest and checks the committed diff for whitespace errors. On Omarchy, `omarchy plugin validate .` validates the local plugin. [CI workflow](../.github/workflows/ci.yml)
 
 ## Quickshell smoke tests

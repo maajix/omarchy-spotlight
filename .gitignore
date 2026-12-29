@@ -1,2 +1,5 @@
 __pycache__/
 .idea/*
+node_modules/
+reports/
+.stryker-tmp/

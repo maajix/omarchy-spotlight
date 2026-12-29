@@ -3,9 +3,6 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 
-// Paints the blocks lib/Preview.js builds for the selected row. It holds no
-// state of its own beyond scroll position: Spotlight.qml decides what to show
-// and runs any helper call, and this only draws the result.
 Item {
   id: pane
   property var preview: null
@@ -257,8 +254,11 @@ Item {
         source: String(parent.block.source || "")
         fillMode: Image.PreserveAspectFit
         horizontalAlignment: Image.AlignLeft
-        asynchronous: true
-        // Decoding is bounded by the pane, not by the file.
+        // Theme icons load on the GUI thread: Quickshell's image:// providers
+        // use QIcon, which isn't safe off the main thread (omacom/omarchy#16176).
+        // Bounded file thumbnails stay asynchronous.
+        asynchronous: !String(source).startsWith("image://")
+        cache: !String(source).startsWith("data:")
         sourceSize.width: Math.round(pane.width * Screen.devicePixelRatio)
         sourceSize.height: Math.round(Style.space(220) * Screen.devicePixelRatio)
       }

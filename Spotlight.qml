@@ -27,16 +27,12 @@ import "lib/SettingsQueue.js" as SettingsQueue
 import "lib/WeatherIntent.js" as WeatherIntent
 import "lib/AiOptions.js" as AiOptions
 
-// Spotlight — a Raycast-shaped command palette for Omarchy.
-//
-// One overlay, many providers. Each provider turns the query into rows; the
-// rows are plain data carrying a `kind`, and activate() is the only place that
+// Rows are plain data carrying a `kind`; activate() is the only place that
 // turns a kind into an effect. Nothing from the query is ever evaluated: the
 // calculator has its own parser and every command runs through an argv vector.
 Item {
   id: root
 
-  // ------------------------------------------------------------- injected
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
   property var shell: null
   onShellChanged: {
@@ -47,16 +43,15 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: (manifest && manifest.id) || "majix.spotlight"
-  // The shell's own application library, when the host hands one over.
-  //
-  // Omarchy 4.0.3 gates it behind a manifest kind of "menu" — which this
-  // manifest now declares — but the manifest that gate reads has been through
-  // an Instantiator model by the time it arrives, and a QVariantMap round trip
-  // leaves `kinds` an array that no longer answers to Array.isArray. The
-  // check inside manifestHasKind() therefore cannot pass for any third-party
-  // plugin, whatever it declares. Applications come from DesktopEntries
-  // instead while that holds; the moment the host starts handing the library
-  // over again, every path below switches back to it on its own.
+  // Omarchy 4.0.3 gates the shell's application library behind a manifest
+  // kind of "menu" — which this manifest now declares — but the manifest that
+  // gate reads has been through an Instantiator model by the time it arrives,
+  // and a QVariantMap round trip leaves `kinds` an array that no longer
+  // answers to Array.isArray. The check inside manifestHasKind() therefore
+  // cannot pass for any third-party plugin, whatever it declares. Applications
+  // come from DesktopEntries instead while that holds; the moment the host
+  // starts handing the library over again, every path below switches back to
+  // it on its own.
   readonly property var appLibrary: root.shell ? root.shell.appLibrary : null
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginFolder: decodeURIComponent(
@@ -77,7 +72,56 @@ Item {
     return ["python3", root.helper].concat(args)
   }
 
-  // Every helper call answers with a single JSON object carrying an `ok` flag.
+  function startHelper(proc, args) {
+    proc.run(root.helperArgv(["--stdin-args", args[0]]), args.slice(1))
+  }
+
+  function startWithStdin(component, text) {
+    var proc = component.createObject(root)
+    if (!proc) return
+    proc.stdinEnabled = true
+    proc.running = true
+    proc.write(String(text))
+    proc.stdinEnabled = false
+  }
+
+  function copyText(text) {
+    root.startWithStdin(copyProcessComponent, text)
+  }
+
+  Component {
+    id: copyProcessComponent
+    Process {
+      id: copyRun
+      command: root.helperArgv(["copy-text"])
+      onExited: Qt.callLater(function() { copyRun.destroy() })
+    }
+  }
+
+  // The terminal keeps its argv for its lifetime, so the command reaches
+  // spotlight-prefill.bash through a private file the helper writes.
+  function openPrefilledTerminal(text) {
+    root.startWithStdin(prefillProcessComponent, text)
+  }
+
+  Component {
+    id: prefillProcessComponent
+    Process {
+      id: prefillRun
+      command: root.helperArgv(["write-prefill"])
+      stdout: StdioCollector {
+        waitForEnd: true
+        onStreamFinished: {
+          var reply = root.helperReply(text)
+          if (reply && typeof reply.path === "string")
+            Util.execArgv(["omarchy-launch-terminal", "bash", "--rcfile",
+              root.pluginFolder + "/bin/spotlight-prefill.bash", "-s", "--", reply.path])
+          Qt.callLater(function() { prefillRun.destroy() })
+        }
+      }
+    }
+  }
+
   // A refusal is not an error path here — the caller keeps its defaults, which
   // is what failing closed looks like for a launcher.
   function helperReply(raw) {
@@ -102,7 +146,6 @@ Item {
     return ""
   }
 
-  // ------------------------------------------------------------- state
   property bool opened: false
   property real presentationProgress: opened ? 1 : 0
   onPresentationProgressChanged: if (presentationProgress === 0 && !opened) root.finishClose()
@@ -152,7 +195,7 @@ Item {
     if (root.folderProcess) root.folderProcess.running = false
     var proc = folderProcessComponent.createObject(root, { path: r.payload.path })
     root.folderProcess = proc
-    proc.running = true
+    root.startHelper(proc, ["browse-directory", r.payload.path])
     return true
   }
 
@@ -168,7 +211,7 @@ Item {
         next.push(root.row({ key: "file:" + e.path, kind: "file", title: e.name,
           subtitle: proc.path, section: proc.path, resultType: "file",
           accessory: e.isDir ? "Folder" : "File", icon: e.isDir ? "󰉋" : "󰈔",
-          primaryLabel: "Open", secondaryLabel: "Open folder",
+          primaryLabel: "Open", secondaryLabel: e.isDir ? "Open parent folder" : "Open folder",
           payload: { path: e.path, dir: proc.path } }))
       }
       if (reply.more) next.push(root.row({ kind: "noop", title: "Showing the first " + entries.length + " entries", section: proc.path }))
@@ -198,11 +241,10 @@ Item {
 
   Component {
     id: folderProcessComponent
-    Process {
+    HelperProcess {
       id: folderRun
       required property string path
       property bool delivered: false
-      command: root.helperArgv(["browse-directory", path])
       stdout: StdioCollector {
         waitForEnd: true
         onStreamFinished: {
@@ -217,9 +259,8 @@ Item {
     }
   }
 
-  // Rows currently on screen, as plain JS objects. displayModel mirrors only
-  // the display fields; the payload stays here and is read back by index, so
-  // ListModel never has to hold a nested object.
+  // displayModel mirrors only the display fields; the payload stays here and is
+  // read back by index, so ListModel never has to hold a nested object.
   property var rows: []
   property bool aiActive: false
   property bool aiBusy: false
@@ -231,8 +272,8 @@ Item {
   property int aiGeneration: 0
   property var aiProcess: null
 
-  // Async provider caches. Each is refreshed by its own Process and triggers a
-  // rebuild when it lands, so a slow provider never blocks the fast ones.
+  // Each async cache has its own Process and rebuilds when it lands, so a slow
+  // provider never blocks the fast ones.
   property var suggestionRows: []
   property string suggestionFor: ""
   property var fileRows: []
@@ -251,7 +292,7 @@ Item {
   property var currencyProcess: null
   property var pendingCurrency: null
 
-  // Destructive commands need a second Enter. Holds the row key that is armed.
+  // Destructive commands need a second Enter.
   property string armedKey: ""
 
   // The row the user deliberately put the cursor on — arrow keys, or a pointer
@@ -261,28 +302,23 @@ Item {
   // best answer onto a web suggestion.
   property string pinnedKey: ""
 
-  // Desktop ids Omarchy keeps out of its own launcher. AppLibrary applies this
-  // list itself, so it is read only when the fallback source is the one
-  // building the list.
+  // AppLibrary applies Omarchy's launcher hide list itself, so this copy is
+  // read only when the DesktopEntries fallback builds the list.
   property var appHides: Apps.hiddenMap([])
 
-  // The real Omarchy root-menu tree, projected by the helper into rows
-  // shaped exactly like Commands.js's own entries - commandRows() below
-  // merges the two without needing to know one came from a different
-  // source.
+  // Shaped exactly like Commands.js's own entries, so commandRows() merges the
+  // root-menu tree without needing to know it came from a different source.
   property var menuCommands: []
 
-  // Enabled panels, overlays and menus discovered through shell IPC.
   property var pluginCommands: []
 
-  // Live state of every toggle the helper could actually read, as
-  // { stateId: bool }. An id the probe could not answer is absent rather than
-  // false, and an absent id draws no switch: a missing state is unknown, and
-  // a switch that is confidently wrong is worse than no switch at all.
+  // An id the probe could not answer is absent rather than false, and an
+  // absent id draws no switch: a missing state is unknown, and a switch that
+  // is confidently wrong is worse than no switch at all.
   property var toggleStates: ({})
 
-  // Versioned learning store: stable items plus query-local contexts. The
-  // helper validates and bounds it before it reaches this long-lived process.
+  // The helper validates and bounds the store before it reaches this
+  // long-lived process.
   property var usage: Frecency.emptyStore()
 
   // Hard ceilings on everything the model will hold, applied where the rows
@@ -351,8 +387,6 @@ Item {
     setupCompleted: true
   })
 
-  // ------------------------------------------------------------- tour
-  // The setup tour replaces the search card inside the same PanelWindow.
   // Spotlight.qml does all of the tour's I/O; SetupTour.qml only paints.
   property bool tourActive: false
   property string bindingState: ""
@@ -362,10 +396,8 @@ Item {
   // tour is ever opened. The tour can still change it.
   readonly property string defaultChord: "ALT + SPACE"
   property bool autoBindDone: false
-  // A tour started from the settings panel hands back to it.
   property bool tourFromSettings: false
 
-  // ------------------------------------------------------- settings panel
   // The panel paints settings; this file writes them.
   property bool settingsActive: false
   property var aiModels: ({ claude: [], codex: [], opencode: [] })
@@ -375,10 +407,8 @@ Item {
   property bool settingsReadStale: false
   readonly property bool settingsSaveFailed: settingsWrites.failed
   property string settingsSaveError: ""
-  // spotlight.json was asked for while a write was queued; open it once saved.
   property bool editAfterSave: false
 
-  // ------------------------------------------------------------- theme
   // Shares the [menu] surface tokens, so any theme that styles the Omarchy
   // menu styles this too.
   readonly property color foreground: Commons.Color.menu.text
@@ -393,9 +423,9 @@ Item {
   readonly property color dividerColor: Util.alpha(Commons.Color.foreground, 0.06)
   readonly property string fontFamily: Style.font.menuFamily
 
-  // One left rail at `gutter`. The search glyph and every row icon align to
-  // it; a row is inset by `listPadding` and carries
-  // the remainder internally, so the rail survives the inset.
+  // The search glyph and every row icon align to one left rail at `gutter`; a
+  // row is inset by `listPadding` and carries the remainder internally, so the
+  // rail survives the inset.
   readonly property int gutter: Style.space(21)
   readonly property int listPadding: Style.space(10)
   readonly property int rowInset: gutter - listPadding
@@ -420,7 +450,6 @@ Item {
   readonly property int maxCardHeight: searchHeight + hairline
     + listPadding * 2 + maxListHeight + hairline + footerHeight
 
-  // ------------------------------------------------------------- lifecycle
   // The payload may carry {"query": "..."} so a keybind can summon Spotlight
   // already primed, e.g. bound to open straight into "remind me ".
   function open(payloadJson) {
@@ -462,6 +491,7 @@ Item {
     root.clipboardRows = []
     root.clipboardFor = ""
     root.tldrPage = null
+    root.fileReveal = null
     // The panel appears under wherever the pointer already is. Hold the cursor
     // for the same beat a keystroke would, so opening over a row does not hand
     // it the selection before the first character is typed.
@@ -526,14 +556,14 @@ Item {
     clipboardProc.running = false
     tldrProc.running = false
     root.resetFolders()
-    previewDebounce.stop()
-    root.stopPreviewProcess()
+    root.cancelPreviewRequest()
     root.preview = null
     root.previewData = null
     root.resetView("")
     root.clipboardRows = []
     root.clipboardFor = ""
     root.tldrPage = null
+    root.fileReveal = null
   }
 
   function refreshSettings() {
@@ -690,7 +720,6 @@ Item {
       && root.settingsWrites.active.setupCompleted !== true
   }
 
-  // Re-raise an unfinished tour at the step the user left; fresh start otherwise.
   function resumeTour() {
     if (tour.started && !tour.singleStep) {
       root.tourActive = true
@@ -699,7 +728,6 @@ Item {
     } else root.showTour(0, false)
   }
 
-  // ------------------------------------------------------- maintenance
   function editSettingsFile() {
     root.dismiss()
     root.editAfterSave = true
@@ -736,7 +764,6 @@ Item {
     maintenanceProc.running = true
   }
 
-  // ------------------------------------------------------- settings panel
   function showSettingsPanel() {
     input.text = ""
     root.armedKey = ""
@@ -746,7 +773,6 @@ Item {
     settingsPanel.open()
   }
 
-  // Flush edits on every exit.
   function leaveSettingsPanel() {
     if (!root.settingsActive) return
     root.settingsActive = false
@@ -793,7 +819,6 @@ Item {
     root.openEditorWhenSaved()
   }
 
-  // ------------------------------------------------------------- tour
   function showTour(step, single) {
     input.text = ""
     root.armedKey = ""
@@ -804,8 +829,8 @@ Item {
     root.readBinding()
   }
 
-  // `patch` holds the settings keys to persist; {} means the tour was only
-  // looked at (single-step Done, or Esc on the shortcut chooser).
+  // An empty patch means the tour was only looked at (single-step Done, or Esc
+  // on the shortcut chooser).
   function finishTour(patch) {
     root.tourActive = false
     if (Object.keys(patch || {}).length > 0) {
@@ -875,7 +900,6 @@ Item {
     }
   }
 
-  // ------------------------------------------------------------- usage
   function bumpUsage(row) {
     if (!root.settings.learningEnabled || !row || !row.stableId) return
     if (row.resultType !== "app" && row.resultType !== "window"
@@ -934,6 +958,9 @@ Item {
     var oldRates = root.settings.currencyRates
     var oldAi = root.settings.aiEnabled === true
     var oldAiProvider = AiOptions.provider(root.settings.aiProvider)
+    function clamped(value, min, max, fallback) {
+      return isFinite(value) ? Util.clamp(value, min, max) : fallback
+    }
     root.settings = {
       webSuggestions: parsed.webSuggestions === true,
       currencyRates: parsed.currencyRates !== false,
@@ -952,16 +979,12 @@ Item {
       aiEffort: typeof parsed.aiEffort === "string" ? parsed.aiEffort : "",
       aiWebSearch: parsed.aiWebSearch === true,
       artifactSettings: parsed.artifactSettings || ({ weather: { defaultLocation: "" } }),
-      maxResults: isFinite(parsed.maxResults)
-        ? Util.clamp(parsed.maxResults, 8, root.maxGlobalResults) : 20,
-      maxApps: isFinite(parsed.maxApps)
-        ? Util.clamp(parsed.maxApps, 3, root.maxAppRows) : 8,
-      maxSuggestions: isFinite(parsed.maxSuggestions)
-        ? Util.clamp(parsed.maxSuggestions, 0, 8) : 4,
-      verticalPosition: isFinite(parsed.verticalPosition)
-        ? Util.clamp(parsed.verticalPosition, 0, 100) : 50,
-      horizontalPosition: isFinite(parsed.horizontalPosition)
-        ? Util.clamp(parsed.horizontalPosition, 0, 100) : 50,
+      maxResults: clamped(parsed.maxResults, 8, root.maxGlobalResults, 20),
+      maxApps: clamped(parsed.maxApps, 3, root.maxAppRows, 8),
+      maxSuggestions: clamped(parsed.maxSuggestions, 0, 8, 4),
+      verticalPosition: clamped(parsed.verticalPosition, 0, 100, 50),
+      horizontalPosition: clamped(parsed.horizontalPosition, 0, 100, 50),
+      // Not clamped(): Number.isFinite refuses a numeric string that isFinite accepts.
       cardOpacity: Number.isFinite(parsed.cardOpacity)
         ? Util.clamp(parsed.cardOpacity, 0, 1) : 0.60,
       setupCompleted: parsed.setupCompleted !== false
@@ -1049,9 +1072,9 @@ Item {
       ? ((root.settings.artifactSettings || {}).weather || {}).defaultLocation || "" : ""
     run.command = root.helperArgv(["ai", root.settings.aiProvider,
       root.settings.aiModel, root.settings.aiEffort, root.settings.aiWebSearch ? "true" : "false",
-      weatherLocation, weatherRequest ? "true" : "false"])
+      weatherRequest ? "true" : "false"])
     run.running = true
-    run.write(parsed.text)
+    run.write(JSON.stringify({ query: parsed.text, weatherLocation: weatherLocation }))
     run.stdinEnabled = false
   }
 
@@ -1076,7 +1099,6 @@ Item {
     return false
   }
 
-  // ------------------------------------------------------------- providers
   function row(spec) {
     return {
       key: String(spec.key || "").slice(0, 2048),
@@ -1105,8 +1127,7 @@ Item {
     }
   }
 
-  // Calculator, unit conversion, reminders, calendar and URLs. These
-  // are the rows that answer the query directly, so they sort above search.
+  // Intent rows answer the query directly, so they sort above search.
   function intentRows(q, filter) {
     var out = []
 
@@ -1228,7 +1249,6 @@ Item {
     return out
   }
 
-  // A space-separated engine prefix makes "gh quickshell" a GitHub search.
   function bangRows(q) {
     var bang = Web.bang(q)
     if (!bang) return []
@@ -1305,22 +1325,25 @@ Item {
     var out = []
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i].entry
-      var key = "app:" + String(entry.id || "")
+      var appId = String(entry.id || "")
+      var key = "app:" + appId
       if (learnedOnly && !Frecency.hasItem(root.usage, key)) continue
+      var name = root.appName(entry)
+      var icon = root.appIcon(entry.icon)
       out.push(root.row({
         key: key,
         kind: "app",
-        title: root.appName(entry),
+        title: name,
         subtitle: root.appSubtext(entry),
         accessory: "App",
-        image: root.appIcon(entry.icon),
+        image: icon,
         primaryLabel: "Open",
         keywords: Apps.entrySearchText(entry),
         resultType: "app",
         stableId: key,
         payload: {
-          appId: String(entry.id || ""), name: root.appName(entry),
-          icon: root.appIcon(entry.icon),
+          appId: appId, name: name,
+          icon: icon,
           comment: String(entry.comment || entry.genericName || "").slice(0, 512),
           exec: String(entry.execString || "").slice(0, 512),
           categories: (entry.categories || []).slice(0, 8).map(String)
@@ -1331,7 +1354,6 @@ Item {
     return out
   }
 
-  // Open windows, so "switch to that Slack window" is one query away.
   function windowRows(q, learnedOnly) {
     var candidates = []
     var values = []
@@ -1357,17 +1379,18 @@ Item {
     var ranked = Fuzzy.rank(candidates, q, root.maxGlobalResults)
     var out = []
     for (var j = 0; j < ranked.length; j++) {
+      var candidate = ranked[j]
       out.push(root.row({
-        key: "win:" + ranked[j].subtitle + ":" + ranked[j].title,
+        key: "win:" + candidate.subtitle + ":" + candidate.title,
         kind: "window",
-        title: ranked[j].title, subtitle: ranked[j].subtitle,
+        title: candidate.title, subtitle: candidate.subtitle,
         accessory: "Window", icon: "󰖯",
         primaryLabel: "Focus window",
         secondaryLabel: "Close window",
-        keywords: ranked[j].keywords,
+        keywords: candidate.keywords,
         resultType: "window",
-        stableId: ranked[j].stableId,
-        payload: { toplevel: ranked[j].toplevel }
+        stableId: candidate.stableId,
+        payload: { toplevel: candidate.toplevel }
       }))
     }
     return out
@@ -1440,7 +1463,6 @@ Item {
     return out
   }
 
-  // lib/Views.js builds and ranks the rows; this only fills in row defaults.
   function viewResultRows(name, q) {
     var specs = Views.rows(name, Query.viewDetails(name),
       { state: root.viewState, entries: root.viewRows, partial: root.viewPartial }, q, Fuzzy.match)
@@ -1460,11 +1482,8 @@ Item {
     return null
   }
 
-  // Only the one-line titles are held here. A clipboard history is the last
-  // thing that should be resident in a process that outlives the query — it is
-  // where tokens and passwords end up — so the bodies stay on disk and the
-  // helper pipes the chosen one straight into wl-copy without it ever crossing
-  // back into the shell.
+  // Keep the list to titles and tokens. The helper resolves the selected body
+  // for copy or a bounded preview.
   function clipboardResultRows(q) {
     var target = root.clipboardSearchTarget(q)
     if (!target || root.clipboardFor !== String(q || "").trim()) return []
@@ -1479,7 +1498,7 @@ Item {
         primaryLabel: "Copy to clipboard",
         matchText: target.pattern,
         resultType: "clipboard",
-        payload: { index: ranked[i].index, title: ranked[i].title }
+        payload: { token: ranked[i].token, key: ranked[i].key }
       }))
     }
     return out
@@ -1536,7 +1555,7 @@ Item {
         accessory: f.isDir ? "Folder" : "File",
         icon: f.isDir ? "󰉋" : "󰈔",
         primaryLabel: "Open",
-        secondaryLabel: "Open folder",
+        secondaryLabel: f.isDir ? "Open parent folder" : "Open folder",
         matchText: target.pattern,
         resultType: "file",
         stableId: f.id ? "file:" + f.id : "",
@@ -1561,7 +1580,7 @@ Item {
         title: f.name, subtitle: f.dir,
         accessory: f.isDir ? "Folder" : "File",
         icon: f.isDir ? "󰉋" : "󰈔",
-        primaryLabel: "Open", secondaryLabel: "Open folder",
+        primaryLabel: "Open", secondaryLabel: f.isDir ? "Open parent folder" : "Open folder",
         resultType: "file", stableId: ids[i], textMatch: 0,
         learningMeta: f, payload: { path: f.path, dir: f.dir }
       }))
@@ -1697,7 +1716,6 @@ Item {
     return "Results"
   }
 
-  // ------------------------------------------------------------- assembly
   function rebuild() {
     if (!root.opened) return
     var q = String(root.query || "").trim()
@@ -1849,10 +1867,17 @@ Item {
     var count = root.rows.length
     if (count === 0) return
     var visible = Math.max(1, Math.floor(resultList.height / root.rowHeight))
-    var index = Math.max(0, Math.min(count - 1, root.selectedIndex + delta * visible))
-    while (index >= 0 && index < count && root.rows[index] && root.rows[index].kind === "noop")
-      index += delta > 0 ? 1 : -1
-    if (index < 0 || index >= count) index = delta > 0 ? count - 1 : 0
+    var target = Math.max(0, Math.min(count - 1, root.selectedIndex + delta * visible))
+    function nearest(step) {
+      for (var i = target; i >= 0 && i < count; i += step)
+        if (!root.rows[i] || root.rows[i].kind !== "noop") return i
+      return -1
+    }
+    // A hint at either end of the list (tldr's header) would otherwise end
+    // a jump on a row Enter ignores, so the search turns around instead.
+    var index = nearest(delta > 0 ? 1 : -1)
+    if (index < 0) index = nearest(delta > 0 ? -1 : 1)
+    if (index < 0) index = target
     root.selectedIndex = index
     root.pinnedKey = root.selectedRowKey()
     root.cursorActive = true
@@ -1861,27 +1886,21 @@ Item {
     resultList.positionViewAtIndex(index, ListView.Contain)
   }
 
-  // ------------------------------------------------------------- actions
   function openUrl(url) {
     if (!url) return
     Util.execArgv(["omarchy-launch-browser", String(url)])
   }
 
-  // Spotify Jam links (spotify.link short links or open.spotify.com
-  // /socialsession/ URLs) resolve to an internal spotify:socialsession URI
-  // through the helper's spotify-jam subcommand — no network in QML. The URI
-  // goes straight to the desktop client: xdg-open gets intercepted by the
-  // browser's scheme-handler prompt instead of reaching it.
+  // The helper resolves the link, so QML does no network. The URI goes straight
+  // to the desktop client: xdg-open gets intercepted by the browser's
+  // scheme-handler prompt instead of reaching it.
   function openSpotifyJam(url) {
     jamProc.running = false
-    jamProc.command = root.helperArgv(["spotify-jam", String(url)])
-    jamProc.running = true
+    root.startHelper(jamProc, ["spotify-jam", String(url)])
   }
 
-  property alias jamProc: jamProcess
-
-  Process {
-    id: jamProcess
+  HelperProcess {
+    id: jamProc
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -1896,18 +1915,16 @@ Item {
     }
   }
 
-  // With holdIf, the terminal stays open only after that exit status.
   function openHeldTerminal(argv, holdIf) {
     var hold = holdIf === undefined ? [] : ["--hold-if", String(holdIf)]
     Util.execArgv(["omarchy-launch-terminal", "bash",
       root.pluginFolder + "/bin/spotlight-hold.bash"].concat(hold, argv))
   }
 
-  // Runs the step lib/Views.js chose for a view row; null leaves the panel open.
   function runViewAction(step) {
     if (!step) return
     root.dismiss()
-    if (step.copy !== undefined) Util.execArgv(["wl-copy", "--", step.copy])
+    if (step.copy !== undefined) root.copyText(step.copy)
     else if (step.url) root.openUrl(step.url)
     else if (step.path) root.openPath(step.path)
     else if (step.terminal) root.openHeldTerminal(step.terminal, step.holdIf)
@@ -1927,12 +1944,7 @@ Item {
     })
   }
 
-  // Enter comes through here rather than going straight at selectedIndex.
-  // With no deliberate cursor the intent is always "the best row for what I
-  // typed", and resolving that at the keystroke closes the window between a
-  // rebuild landing and the cursor settling onto it.
-  // The path a Ctrl+C would copy, or "" when the selected row has none. A
-  // folder copies as its own path, not its parent's.
+  // A folder copies as its own path, not its parent's.
   function copyPathTarget() {
     var r = root.selectedRow()
     return (r && r.resultType === "file" && r.payload && r.payload.path)
@@ -1943,11 +1955,12 @@ Item {
     var path = root.copyPathTarget()
     if (path === "") return
     root.dismiss()
-    // wl-copy over argv, never a shell string: the path is user data.
-    Util.execArgv(["wl-copy", "--", path])
+    root.copyText(path)
   }
 
-  // The row Enter and Tab act on: the deliberate cursor, else the best row.
+  // With no deliberate cursor the intent is always "the best row for what I
+  // typed", and resolving that at the keystroke closes the window between a
+  // rebuild landing and the cursor settling onto it.
   function targetIndex() {
     return root.pinnedKey ? root.selectedIndex : root.firstSelectableIndex()
   }
@@ -2045,25 +2058,20 @@ Item {
 
     case "copy":
       root.dismiss()
-      // wl-copy over argv, never a shell string: the text is user data.
       // Shift+Enter, on rows that offer it, puts the text on a terminal prompt
-      // unexecuted: bash gets it as $1 and the rc file moves it onto readline.
-      if (secondary && r.secondaryLabel)
-        Util.execArgv(["omarchy-launch-terminal", "bash", "--rcfile",
-          root.pluginFolder + "/bin/spotlight-prefill.bash", "-s", "--", String(r.payload.text || "")])
-      else Util.execArgv(["wl-copy", "--", String(r.payload.text || "")])
+      // unexecuted, so it can still be edited.
+      if (secondary && r.secondaryLabel) root.openPrefilledTerminal(String(r.payload.text || ""))
+      else root.copyText(String(r.payload.text || ""))
       break
 
     case "clipcopy":
       root.dismiss()
-      // The body was never loaded, so the helper is told which entry to copy
-      // rather than what to copy. It re-reads the history under the same
-      // bounds, re-identifies the row by the title the user actually saw — the
-      // list may have shifted since — and pipes it to wl-copy itself.
       clipCopyProc.running = false
-      clipCopyProc.command = root.helperArgv([
-        "clipboard-copy", String(r.payload.index), String(r.payload.title || "")])
+      clipCopyProc.stdinEnabled = true
+      clipCopyProc.command = root.helperArgv(["clipboard-copy", r.payload.token])
       clipCopyProc.running = true
+      clipCopyProc.write(r.payload.key)
+      clipCopyProc.stdinEnabled = false
       break
 
     case "reminder":
@@ -2118,16 +2126,13 @@ Item {
     }
   }
 
-  // Writes the event as an .ics next to the user's downloads and hands it to
-  // the desktop.
-  //
-  // The path is predictable, which is the whole problem with writing one: a
-  // shell redirect follows whatever symlink is already sitting at that name,
-  // so anything able to drop a file in ~/Downloads first picks the target. The
-  // helper creates the file O_EXCL|O_NOFOLLOW relative to a directory
-  // descriptor it has verified it owns, so an existing name — symlink or not —
-  // is stepped over rather than written through, and it reports back the path
-  // it actually used.
+  // The .ics path in ~/Downloads is predictable, which is the whole problem
+  // with writing one: a shell redirect follows whatever symlink is already
+  // sitting at that name, so anything able to drop a file in ~/Downloads first
+  // picks the target. The helper creates the file O_EXCL|O_NOFOLLOW relative to
+  // a directory descriptor it has verified it owns, so an existing name —
+  // symlink or not — is stepped over rather than written through, and it
+  // reports back the path it actually used.
   function saveIcs(payload) {
     var stamp = String(payload.stamp || payload.start).replace(/[^0-9TZ]/g, "").slice(0, 32)
     if (!stamp) return
@@ -2158,7 +2163,6 @@ Item {
     icsProc.stdinEnabled = false
   }
 
-  // ------------------------------------------------------------- async data
   function loadSuggestions(raw, forQuery) {
     if (forQuery !== String(root.query || "").trim()) return
     if (root.currencyQuery(Query.parse(forQuery).text)) return
@@ -2250,18 +2254,19 @@ Item {
   }
 
   function loadClipboard(raw, forQuery) {
-    if (forQuery !== String(root.query || "").trim()) return
+    if (!root.opened || forQuery !== String(root.query || "").trim()) return
     var reply = root.helperReply(raw)
-    var list = (reply && Array.isArray(reply.items)) ? reply.items : []
+    var list = reply && Preview.validClipboardId(reply.key) && Array.isArray(reply.items) ? reply.items : []
     var out = []
     for (var i = 0; i < list.length; i++) {
       var item = list[i]
-      if (!item || typeof item.title !== "string" || !item.title) continue
-      out.push({ index: Util.clamp(item.index, 0, 1000), title: item.title })
+      if (!item || typeof item.title !== "string" || !item.title || !Preview.validClipboardId(item.token)) continue
+      out.push({ index: Util.clamp(item.index, 0, 1000), title: item.title,
+                 token: item.token, key: reply.key })
     }
     root.clipboardRows = out
     root.clipboardFor = forQuery
-    if (root.opened) root.rebuild()
+    root.rebuild()
   }
 
   function loadTldr(raw, forQuery) {
@@ -2315,7 +2320,6 @@ Item {
     root.rebuild()
   }
 
-  // ------------------------------------------------------------- preview
   // Reserve the pane while results arrive; rows without a rich preview show
   // their name and description without changing the column layout.
   property var preview: null
@@ -2325,6 +2329,33 @@ Item {
   property var previewData: null
   property bool previewQueued: false
   property var previewProcess: null
+  property var fileReveal: null
+  readonly property string previewFilePath: {
+    var row = root.opened && root.previewShown && root.cursorActive && !root.folderPath
+      ? root.selectedRow() : null
+    return row && row.kind === "file" && row.payload ? row.payload.path : ""
+  }
+  onPreviewFilePathChanged: root.clearFileReveal()
+
+  function revealSelectedFile() {
+    var path = root.previewFilePath
+    var data = root.previewData
+    if (!path || !data || data.key !== "file:" + path || data.state !== "ready") return false
+    var identity = Preview.fileRevealIdentity(data.reply)
+    if (!identity) return false
+    root.fileReveal = { path: path, identity: identity }
+    root.updatePreview()
+    return true
+  }
+
+  function clearFileReveal() {
+    if (!root.fileReveal) return
+    root.fileReveal = null
+    root.cancelPreviewRequest()
+    root.previewData = null
+    root.preview = null
+    root.schedulePreview()
+  }
   readonly property bool previewShown: panel.visible && root.settings.previewPane !== false
     && !root.aiActive && panel.width >= Style.space(960)
 
@@ -2340,7 +2371,7 @@ Item {
   function previewContext() {
     return { defaultCurrency: root.settings.defaultCurrency,
              currencyRates: root.settings.currencyRates !== false,
-             formatNumber: Units.formatNumber }
+             formatNumber: Units.formatNumber, fileReveal: root.fileReveal }
   }
 
   // Window rows carry the Wayland handle; where it sits comes from Hyprland
@@ -2377,7 +2408,7 @@ Item {
     if (!root.previewShown) {
       root.preview = null
       root.previewData = null
-      previewDebounce.stop()
+      root.cancelPreviewRequest()
       return
     }
     var r = root.cursorActive ? root.selectedRow() : null
@@ -2386,28 +2417,27 @@ Item {
     var need = r ? Preview.need(r, ctx) : null
     if (!need) {
       root.previewData = null
-      previewDebounce.stop()
+      root.cancelPreviewRequest()
     } else if (!root.previewData || root.previewData.key !== need.key) {
+      root.cancelPreviewRequest()
       root.previewData = { key: need.key, state: "loading", reply: null }
-      previewDebounce.args = need.args
-      previewDebounce.key = need.key
+      previewDebounce.request = need
       previewDebounce.restart()
     }
     root.preview = r ? Preview.build(r, ctx, root.previewData) : null
   }
 
-  function stopPreviewProcess() {
+  function cancelPreviewRequest() {
+    previewDebounce.stop()
+    previewDebounce.request = null
     var proc = root.previewProcess
     root.previewProcess = null
     if (proc) proc.running = false
   }
 
-  // A run that was cancelled may still answer; its reply counts only if it is
-  // a whole one, never as a failure for the run that replaced it.
   function loadPreview(raw, key, current) {
-    if (!root.previewData || root.previewData.key !== key) return
+    if (!current || !root.opened || !root.previewData || root.previewData.key !== key) return
     var reply = root.helperReply(raw)
-    if (!reply && !current) return
     root.previewData = { key: key, state: reply ? "ready" : "error", reply: reply }
     root.updatePreview()
   }
@@ -2450,6 +2480,7 @@ Item {
   // Query changes fan out to the async providers on a short debounce so a
   // fast typist does not spawn a process per keystroke.
   onQueryChanged: {
+    root.clearFileReveal()
     root.resetFolders()
     if (root.query !== root.aiQuery) root.aiActive = false
     root.armedKey = ""
@@ -2470,17 +2501,13 @@ Item {
     // The clipboard list is fetched while a clipboard query is on screen and
     // dropped the moment it is not, so the titles are resident for the length
     // of the query rather than the length of the session.
-    var clipboardTarget = root.clipboardSearchTarget(q)
-    if (clipboardTarget) {
+    root.clipboardRows = []
+    root.clipboardFor = ""
+    if (root.clipboardSearchTarget(q)) {
       clipboardDebounce.forQuery = q
       clipboardDebounce.restart()
-    } else {
-      clipboardDebounce.stop()
-      if (root.clipboardRows.length > 0) root.clipboardRows = []
-      root.clipboardFor = ""
-    }
+    } else clipboardDebounce.stop()
 
-    // Any query change drops the page; loadTldr only stores a reply for the current query.
     root.tldrPage = null
     if (parsed.filter === "tldr" && parsed.text) {
       tldrDebounce.forQuery = q
@@ -2593,20 +2620,23 @@ Item {
   Timer {
     id: previewDebounce
     interval: 120
-    property var args: []
-    property string key: ""
+    property var request: null
     onTriggered: {
-      root.stopPreviewProcess()
-      if (!root.opened) return
-      var proc = previewProcessComponent.createObject(root, {
-        key: previewDebounce.key, args: previewDebounce.args
-      })
+      var next = request
+      request = null
+      if (!root.opened || !next) return
+      var proc = previewProcessComponent.createObject(root, { key: next.key, args: next.args })
       if (!proc) {
-        root.loadPreview("", previewDebounce.key, true)
+        root.loadPreview("", next.key, true)
         return
       }
       root.previewProcess = proc
+      proc.stdinEnabled = !!next.stdin
       proc.running = true
+      if (next.stdin) {
+        proc.write(next.stdin)
+        proc.stdinEnabled = false
+      }
     }
   }
 
@@ -2645,15 +2675,14 @@ Item {
     onTriggered: {
       suggestProc.running = false
       suggestProc.forQuery = suggestDebounce.forQuery
-      suggestProc.command = root.helperArgv(["suggest", suggestDebounce.pattern, root.settings.searchEngine || "g"])
-      suggestProc.running = true
+      root.startHelper(suggestProc, ["suggest", suggestDebounce.pattern, root.settings.searchEngine || "g"])
     }
   }
 
   // The helper builds the endpoint itself and reads it under a byte ceiling
   // and timeout, so neither a slow endpoint nor an oversized response can fill
   // the shell process.
-  Process {
+  HelperProcess {
     id: suggestProc
     property string forQuery: ""
     stdout: StdioCollector {
@@ -2671,8 +2700,7 @@ Item {
     onTriggered: {
       fileProc.running = false
       fileProc.forQuery = fileDebounce.forQuery
-      fileProc.command = root.helperArgv(["files", fileDebounce.dir, fileDebounce.pattern])
-      fileProc.running = true
+      root.startHelper(fileProc, ["files", fileDebounce.dir, fileDebounce.pattern])
     }
   }
 
@@ -2680,7 +2708,7 @@ Item {
   // a deep or slow tree can keep it walking long after the query is stale.
   // The helper holds an independent wall-clock deadline over it and tears the
   // whole process group down when it expires.
-  Process {
+  HelperProcess {
     id: fileProc
     property string forQuery: ""
     stdout: StdioCollector {
@@ -2718,12 +2746,11 @@ Item {
     onTriggered: {
       tldrProc.running = false
       tldrProc.forQuery = tldrDebounce.forQuery
-      tldrProc.command = root.helperArgv(["tldr", tldrDebounce.text])
-      tldrProc.running = true
+      root.startHelper(tldrProc, ["tldr", tldrDebounce.text])
     }
   }
 
-  Process {
+  HelperProcess {
     id: tldrProc
     property string forQuery: ""
     stdout: StdioCollector {
@@ -2992,8 +3019,10 @@ Item {
   Component.onDestruction: {
     root.stopAi()
     root.stopQueryWork()
+    jamProc.running = false
     clipCopyProc.running = false
     remindersProc.running = false
+    toggleStatesProc.running = false
     settingsProc.running = false
     hidesProc.running = false
     menuCommandsProc.running = false
@@ -3025,7 +3054,6 @@ Item {
     referenceItem: pointerFrame
   }
 
-  // ------------------------------------------------------------- surface
   PanelWindow {
     id: panel
     visible: root.opened || root.presentationProgress > 0 || panel.pendingBlurFrames > 0
@@ -3088,32 +3116,18 @@ Item {
       onTriggered: panel.focusPrimed = true
     }
 
-    // Anything that moves focus elsewhere - the compositor's own focus
-    // bind, alt-tab, a click on another output - must dismiss the launcher,
-    // the way losing focus dismisses Spotlight on macOS. Exclusive used to
-    // make this unreachable by construction; OnDemand makes it possible, but
-    // needs two different watchers, because Hyprland tracks "who has
-    // keyboard input" and "which window is active" separately and neither
-    // alone covers every way focus moves:
-    //
-    // - HyprlandFocusGrab.cleared fires on a click outside `windows`, or
-    //   another grab starting (e.g. opening a different Omarchy panel) - per
-    //   the hyprland-focus-grab-v1 protocol, that's the whole list. It does
-    //   NOT fire for a pure keyboard movefocus (SUPER+arrow): movefocus only
-    //   updates Hyprland's *active window* bookkeeping, it does not revoke
-    //   keyboard input from an on_demand layer surface, so nothing a grab
-    //   watches actually happens (confirmed against Hyprland's own
-    //   Actions::moveFocus, and hyprwm/Hyprland#8293/discussion #12663).
-    // - Hyprland.activeToplevelChanged is what movefocus *does* touch, so it
-    //   is the second watcher below, catching exactly the gap the grab
-    //   leaves open.
-    // - Switching to a workspace with no windows on it is a third gap on its
-    //   own: activeToplevel simply goes to null, and that transition does
-    //   not reliably fire activeToplevelChanged (confirmed live - switching
-    //   to an empty workspace left the overlay open). Hyprland's own
-    //   focused-workspace tracking changes unconditionally on any workspace
-    //   switch, windows or not, so it is the third watcher, for exactly the
-    //   case the other two both miss.
+    // Anything that moves focus elsewhere must dismiss the launcher, the way
+    // losing focus dismisses Spotlight on macOS. With OnDemand focus no single
+    // Hyprland signal covers every way focus moves, so three watchers each
+    // close one gap:
+    // - HyprlandFocusGrab.cleared: a click outside `windows`, or another grab
+    //   starting. A keyboard movefocus (SUPER+arrow) does not revoke input from
+    //   an on_demand layer surface, so the grab never sees it (Hyprland's
+    //   Actions::moveFocus, hyprwm/Hyprland#8293, discussion #12663).
+    // - activeToplevelChanged: what movefocus does touch.
+    // - focusedWorkspaceChanged: switching to an empty workspace sets
+    //   activeToplevel to null without reliably firing activeToplevelChanged,
+    //   while this fires on every switch, with or without windows.
     HyprlandFocusGrab {
       // A previous grab can report cleared while the same surface reacquires focus.
       active: root.opened && panel.focusPrimed
@@ -3184,7 +3198,6 @@ Item {
       // Swallow clicks so they don't reach the dismiss MouseArea behind.
       MouseArea { anchors.fill: parent; onClicked: {} }
 
-      // ------------------------------------------------------- search row
       Item {
         id: searchRow
         anchors { top: parent.top; left: parent.left; right: parent.right }
@@ -3241,12 +3254,15 @@ Item {
             elide: Text.ElideRight
           }
 
+          BoundedPaste { id: searchPaste; target: input }
+
           // BeforeItem so navigation and activation win over text editing;
           // anything not handled here falls through to normal typing, which
           // keeps Ctrl+V, selection and caret movement intact.
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: function(event) {
             typingGuard.restart()
+            if (searchPaste.handleKey(event)) return
             if (root.aiActive) {
               if (event.key === Qt.Key_Escape) {
                 root.dismiss()
@@ -3265,6 +3281,11 @@ Item {
                 event.accepted = true
                 return
               }
+            }
+            if (event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier
+                && root.revealSelectedFile()) {
+              event.accepted = true
+              return
             }
             var down = event.key === Qt.Key_Down
               || (event.key === Qt.Key_N && event.modifiers === Qt.ControlModifier)
@@ -3285,7 +3306,7 @@ Item {
                     && input.selectedText.length === 0))) {
               var entry = root.folderRows[root.folderIndex]
               if (entry && entry.kind === "file") {
-                if (event.key === Qt.Key_C) Util.execArgv(["wl-copy", "--", entry.payload.path])
+                if (event.key === Qt.Key_C) root.copyText(entry.payload.path)
                 else root.openPath(event.modifiers & Qt.ShiftModifier ? entry.payload.dir : entry.payload.path)
               }
               event.accepted = true
@@ -3337,7 +3358,6 @@ Item {
               root.copySelectedPath()
               event.accepted = true
             } else if (event.key === Qt.Key_Tab) {
-              // Tab completes the row Enter would act on.
               var completion = Query.completionText(root.folderPath
                 ? root.folderRows[root.folderIndex] : root.rows[root.targetIndex()])
               if (completion) {
@@ -3361,7 +3381,6 @@ Item {
         color: root.dividerColor
       }
 
-      // ------------------------------------------------------- results
       Item {
         id: resultsArea
         anchors {
@@ -3453,7 +3472,9 @@ Item {
               fillMode: Image.PreserveAspectFit
               sourceSize.width: width * Screen.devicePixelRatio
               sourceSize.height: height * Screen.devicePixelRatio
-              asynchronous: true
+              // Theme icons load on the GUI thread: Quickshell's image:// providers
+              // use QIcon, which isn't safe off the main thread (omacom/omarchy#16176).
+              asynchronous: !String(source).startsWith("image://")
               anchors.left: rowSurface.left
               anchors.leftMargin: root.rowInset
               anchors.verticalCenter: rowSurface.verticalCenter
@@ -3607,7 +3628,7 @@ Item {
         progress: root.aiProgress
         result: root.aiResult
         helperCommand: root.helperArgv([])
-        onCopyRequested: function(value) { Util.execArgv(["wl-copy", "--", value]) }
+        onCopyRequested: function(value) { root.copyText(value) }
         onOpenRequested: function(url) { root.openUrl(url) }
         onBackRequested: { root.aiActive = false; root.rebuild(); input.forceActiveFocus() }
         onDismissRequested: root.dismiss()
@@ -3616,7 +3637,6 @@ Item {
           root.aiReadPosition = scrollY
       }
 
-      // ------------------------------------------------------- footer
       Rectangle {
         id: footerDivider
         anchors { bottom: footer.top; left: parent.left; right: parent.right }
@@ -3747,7 +3767,6 @@ Item {
       saveFailed: root.settingsSaveFailed
       saveError: root.settingsSaveError
       currentBinding: root.tourBinding.current
-      // Cap the panel height; the remaining rows scroll.
       availableHeight: Math.min(panel.height - Style.space(96),
                                 Math.max(Style.space(420), panel.height * 0.5))
       onChanged: function(patch) { root.queueSettings(patch) }

@@ -1,4 +1,3 @@
-// Run the real QML lifecycle functions with process/UI boundaries replaced.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -16,7 +15,7 @@ const root = {
   setupPending: () => false, clipboardSearchTarget: () => null, fileSearchTarget: () => null,
   helperArgv: args => ['python3', 'spotlight-helper', ...args]
 };
-for (const name of ['resetFolders', 'leaveSettingsPanel', 'stopCurrencyProcess', 'stopPreviewProcess', 'resetView', 'updateCurrency', 'syncView', 'refreshPluginCommands',
+for (const name of ['resetFolders', 'leaveSettingsPanel', 'stopCurrencyProcess', 'resetView', 'updateCurrency', 'syncView', 'refreshPluginCommands',
     'rebuild', 'refreshSettings', 'refreshReminders', 'refreshToggleStates', 'resumeTour']) root[name] = noop;
 const context = vm.createContext({root, Query: require('../lib/Query.js'), Currency: require('../lib/Currency.js'),
   WeatherIntent: require('../lib/WeatherIntent.js'), Web: require('../lib/Web.js'),
@@ -34,7 +33,7 @@ for (const name of ['currencyDebounce', 'suggestDebounce', 'fileDebounce', 'clip
   context[name] = {stop: noop, restart: noop};
 for (const name of ['suggestProc', 'fileProc', 'clipboardProc', 'tldrProc']) context[name] = {running: false};
 for (const name of ['open', 'close', 'finishClose', 'stopQueryWork', 'stopAi', 'startAi', 'handleAiLine', 'notifyAiFinished',
-    'failAi', 'helperReply', 'helperError', 'loadSettings']) {
+    'failAi', 'helperReply', 'helperError', 'loadSettings', 'clearFileReveal', 'cancelPreviewRequest']) {
   const match = source.match(new RegExp('^  function ' + name + '\\((.*?)\\) \\{\\n([\\s\\S]*?)^  \\}', 'm'));
   assert.ok(match, 'Missing QML lifecycle function ' + name);
   root[name] = vm.runInContext('(function(' + match[1] + ') {' + match[2] + '})', context);
@@ -62,7 +61,7 @@ root.opened = true;
 context.input.text = 'ai: explain DNS resolution';
 root.startAi();
 const first = root.aiProcess, generation = root.aiGeneration;
-assert.equal(first.input, 'explain DNS resolution');
+assert.deepEqual(JSON.parse(first.input), {query: 'explain DNS resolution', weatherLocation: ''});
 root.close();
 assert.equal(first.running, true, 'Hiding Spotlight must not stop its AI process');
 event('progress', {text: 'Checking the lookup stages…'});
@@ -165,7 +164,8 @@ for (const [query, location, weather] of [
 ]) {
   context.input.text = 'ai: ' + query;
   root.startAi();
-  assert.deepEqual(Array.from(root.aiProcess.command).slice(-2), [location, weather],
-    'Only weather requests may send the saved location and select the weather schema');
+  assert.equal(Array.from(root.aiProcess.command).slice(-1)[0], weather, 'Only weather requests select the weather schema');
+  assert.equal(JSON.parse(root.aiProcess.input).weatherLocation, location, 'Only weather requests send the saved location');
+  assert.ok(!Array.from(root.aiProcess.command).includes('Berlin'), 'The saved location never travels in argv');
   root.stopAi();
 }

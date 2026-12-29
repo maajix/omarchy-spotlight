@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell.Io
 import QtQuick.Layouts
 import qs.Commons
 import "../components"
@@ -13,9 +14,44 @@ ColumnLayout {
   readonly property real latitude: artifact.latitude
   readonly property real longitude: artifact.longitude
   readonly property int zoom: artifact.zoom
-  readonly property string coordinates: longitude.toFixed(5) + "," + latitude.toFixed(5)
-  readonly property string previewUrl: "https://mapmap.ai/api/static-map?center="
-    + coordinates + "&zoom=" + zoom + "&size=720x300&style=dark&markers=" + coordinates
+  property bool approved: false
+  onArtifactChanged: approved = false
+  Loader {
+    id: request
+    active: map.approved
+    visible: false
+    sourceComponent: Item {
+      id: result
+      property string thumbnail: ""
+      property bool finished: false
+      Process {
+        id: fetcher
+        // The approved location goes over stdin; a process listing shows only
+        // the command name.
+        command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("../../bin/spotlight-helper")).replace(/^file:\/\//, "")),
+                  "map-preview"]
+        Component.onCompleted: {
+          fetcher.stdinEnabled = true
+          fetcher.running = true
+          fetcher.write(JSON.stringify({ latitude: map.latitude, longitude: map.longitude, zoom: map.zoom }))
+          fetcher.stdinEnabled = false
+        }
+        stdout: StdioCollector {
+          onStreamFinished: {
+            try {
+              const reply = JSON.parse(text)
+              if (reply.ok && reply.thumbnail)
+                result.thumbnail = "data:image/jpeg;base64," + reply.thumbnail
+            } catch (error) {
+              result.thumbnail = ""
+            } finally {
+              result.finished = true
+            }
+          }
+        }
+      }
+    }
+  }
   readonly property string openUrl: "https://www.openstreetmap.org/?mlat=" + latitude
     + "&mlon=" + longitude + "#map=" + zoom + "/" + latitude + "/" + longitude
 
@@ -31,19 +67,20 @@ ColumnLayout {
 
     Image {
       id: mapImage
+      objectName: "map-preview-image"
       anchors.fill: parent
       anchors.margins: 8
-      source: map.previewUrl
+      source: request.item ? request.item.thumbnail : ""
       sourceSize: Qt.size(720, 300)
       fillMode: Image.PreserveAspectFit
       asynchronous: true
-      cache: true
+      cache: false
     }
 
     Text {
       anchors.centerIn: parent
-      visible: mapImage.status !== Image.Ready
-      text: mapImage.status === Image.Error ? "Map preview unavailable" : "Loading map…"
+      visible: map.approved && mapImage.status !== Image.Ready
+      text: (mapImage.status === Image.Error || (request.item && request.item.finished && !request.item.thumbnail)) ? "Map preview unavailable" : "Loading map…"
       color: "#bbccdf"
       font.family: "sans-serif"
       font.pixelSize: Style.font.body
@@ -51,8 +88,31 @@ ColumnLayout {
 
     MouseArea {
       anchors.fill: parent
+      enabled: mapImage.source !== ""
       cursorShape: Qt.PointingHandCursor
       onClicked: map.openRequested(map.openUrl)
+    }
+
+    Column {
+      anchors.centerIn: parent
+      spacing: Style.space(8)
+      visible: !map.approved
+
+      Text {
+        text: "Loading a preview sends these coordinates to mapmap.ai"
+        textFormat: Text.PlainText
+        color: "#bbccdf"
+        font.family: "sans-serif"
+        font.pixelSize: Style.font.body
+      }
+      TextButton {
+        anchors.horizontalCenter: parent.horizontalCenter
+        chrome: map.chrome
+        text: "Load map preview"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Load map preview from mapmap.ai"
+        onClicked: map.approved = true
+      }
     }
 
     Rectangle {

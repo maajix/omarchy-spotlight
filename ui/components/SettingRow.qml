@@ -2,8 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 
-// Bordered settings row: icon tile, title, description, switch. The whole row
-// toggles; children declared inside land below the title as extras.
 Rectangle {
   id: row
 
@@ -12,7 +10,6 @@ Rectangle {
   property string title: ""
   property string description: ""
   property bool checked: false
-  // false: no switch, the row is a label for whatever sits in `trailing`.
   property bool switchable: true
   default property alias extra: extraCol.data
   property alias trailing: trailingSlot.data

@@ -2,10 +2,8 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// Shared chrome tokens for Spotlight's card-styled surfaces: the setup tour
-// and the settings panel. Both paint on the same glass card rather than on the
-// shell kit, so the derived alphas are worked out once here instead of being
-// repeated by every surface that needs them.
+// The tour and settings panel paint on Spotlight's glass card rather than the
+// shell kit, so the derived alphas are computed once here.
 QtObject {
   id: pal
 

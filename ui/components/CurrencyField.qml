@@ -4,9 +4,8 @@ import qs.Commons
 import qs.Commons as Commons
 import "../../lib/Currency.js" as Currency
 
-// Default-currency input shared by the tour and the settings panel. An
-// unfinished code is never reported: only what Currency accepts, or blank,
-// reaches picked(), so a half-typed "US" leaves the stored value alone.
+// Only what Currency accepts, or blank, reaches picked(), so a half-typed "US"
+// leaves the stored value alone.
 TextField {
   id: field
 
@@ -23,6 +22,7 @@ TextField {
   }
 
   implicitHeight: Style.space(30)
+  ContextMenu.menu: null
   text: field.code
   placeholderText: "None or USD"
   maximumLength: 3
@@ -35,6 +35,7 @@ TextField {
   // scope. Return stays unaccepted so the owner still sees it (the tour
   // advances on it). Left at the start must not leak out as "back".
   Keys.onPressed: function(event) {
+    if (currencyPaste.handleKey(event)) return
     if (event.key === Qt.Key_Escape) {
       event.accepted = true
       field.revert()
@@ -45,6 +46,8 @@ TextField {
       event.accepted = true
     }
   }
+
+  BoundedPaste { id: currencyPaste; target: field }
 
   background: Rectangle {
     radius: field.chrome.rowRadius

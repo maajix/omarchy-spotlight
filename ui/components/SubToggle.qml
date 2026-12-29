@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 
-// Borderless toggle that lives inside a SettingRow, under its title.
 Item {
   id: sub
 

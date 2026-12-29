@@ -1,13 +1,14 @@
 import QtQuick
 import qs.Commons
 
-// Plain text that behaves like a link: the quiet action beside a primary one.
 Text {
   id: tb
 
   property SpotlightPalette chrome: SpotlightPalette {}
   signal clicked()
 
+  // Labels can come from AI answers; rich text would render their markup.
+  textFormat: Text.PlainText
   activeFocusOnTab: true
   Keys.onSpacePressed: tb.clicked()
   Keys.onReturnPressed: tb.clicked()

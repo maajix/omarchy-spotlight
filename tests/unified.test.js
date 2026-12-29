@@ -76,7 +76,7 @@ test("spotlight settings finds all three local maintenance actions", () => {
 test("every asynchronous query result is rejected after the query changes", () => {
   assert.match(qml, /function loadSuggestions\(raw, forQuery\) \{\s*if \(forQuery !== String\(root\.query/)
   assert.match(qml, /function loadFiles\(raw, forQuery\) \{\s*if \(forQuery !== String\(root\.query/)
-  assert.match(qml, /function loadClipboard\(raw, forQuery\) \{\s*if \(forQuery !== String\(root\.query/)
+  assert.match(qml, /function loadClipboard\(raw, forQuery\) \{\s*if \(!root\.opened \|\| forQuery !== String\(root\.query/)
   assert.match(qml, /var restored = root\.pinnedKey \? root\.indexOfKey\(root\.pinnedKey\) : -1/)
   assert.match(qml, /root\.selectedIndex = restored >= 0 \? restored : root\.firstSelectableIndex\(\)/)
 })

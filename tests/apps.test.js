@@ -110,12 +110,11 @@ test("a browser-installed web app's generated id does not leak into search text 
 })
 
 test("a generated web app id does not win a match through score() either", () => {
-  // Found by review: the first fix only closed entrySearchText() - termMatches()
-  // and score() read entry.id raw, independent of entrySearchText(), so the
-  // PWA still matched "default" with a high score even after that fix.
+  // termMatches() and score() read entry.id independently of
+  // entrySearchText(), so closing that alone still let the PWA match
+  // "default" with a high score.
   const youtube = { id: "chrome-agimnkijcaahngcdmfeangaknmldooml-Default", name: "YouTube" }
   assert.equal(Apps.score(youtube, "default"), -1)
-  // A real, human id is still a legitimate match.
   assert.ok(Apps.score({ id: "firefox", name: "Firefox" }, "firefox") > 0)
 })
 

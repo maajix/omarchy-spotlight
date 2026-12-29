@@ -1,8 +1,4 @@
-"""Lay out the preview pane for every block type with the installed Quickshell.
-
-Run: python3 tests/qml_preview_smoke.py
-Set SPOTLIGHT_PREVIEW_SHOTS=<dir> to also save a PNG of each preview.
-"""
+# SPOTLIGHT_PREVIEW_SHOTS=<dir> also saves a PNG of each preview.
 import json
 import os
 from pathlib import Path

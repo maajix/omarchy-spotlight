@@ -47,3 +47,55 @@ test("provider images and HTML cannot trigger automatic requests", () => {
     assert.doesNotMatch(output, /!\[|<img/i, input)
   }
 })
+
+// The regex splitter this module shipped with, kept as the reference behaviour.
+function regexSplit(value) {
+  var parts = [], cursor = 0, match
+  value = String(value || "").replace(/\r\n/g, "\n")
+  function prose(source) {
+    source = source.trim()
+    if (!source) return
+    source = source.replace(/([^\n])\n(?=#{1,6}[ \t])/g, "$1\n\n")
+      .replace(/(^#{1,6}[^\n]*)\n(?=\S)/gm, "$1\n\n")
+    source.split(/\n[ \t]*\n+/).forEach(function(block) {
+      if (block.trim()) parts.push({ type: "markdown", text: block.trim() })
+    })
+  }
+  var fence = /^```([^\n]*)\n([\s\S]*?)\n```[ \t]*(?=\n|$)/gm
+  while ((match = fence.exec(value)) !== null) {
+    prose(value.slice(cursor, match.index))
+    parts.push({ type: "code", language: match[1].trim() || "code", text: match[2] })
+    cursor = fence.lastIndex
+  }
+  prose(value.slice(cursor))
+  return parts
+}
+
+test("the fence parser matches the original regex splitter", () => {
+  const pieces = ["```", "```js", "``` ", "````", "text", "", "## Head", "- item", "  ```", "a ``` b", "\t", "```py extra"]
+  let seed = 7
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  for (let round = 0; round < 3000; round++) {
+    const lines = Array.from({ length: Math.floor(next() * 12) }, () => pieces[Math.floor(next() * pieces.length)])
+    const input = lines.join(next() < 0.2 ? "\r\n" : "\n")
+    assert.deepEqual(AiMarkdown.split(input), regexSplit(input).slice(0, AiMarkdown.MAX_SECTIONS), JSON.stringify(input))
+  }
+})
+
+test("hostile answers split and highlight in linear time", () => {
+  for (const input of ["```x\n".repeat(4096), "[".repeat(16384), "[a](https://" + "a".repeat(16384), "a\n\n".repeat(5461)]) {
+    const started = Date.now()
+    AiMarkdown.split(input).forEach(part => AiMarkdown.highlightInlineCode(part.text))
+    AiMarkdown.highlightInlineCode(input)
+    assert.ok(Date.now() - started < 250, JSON.stringify(input.slice(0, 12)) + " took " + (Date.now() - started) + " ms")
+  }
+})
+
+test("long answers keep a bounded number of sections and lose no text", () => {
+  const parts = AiMarkdown.split(Array.from({ length: 500 }, (_, i) => "p" + i).join("\n\n") + "\n\n```sh\nls\n```")
+  assert.equal(parts.length, AiMarkdown.MAX_SECTIONS)
+  const tail = parts[parts.length - 1]
+  assert.equal(tail.type, "markdown")
+  assert.ok(tail.text.startsWith("p" + (AiMarkdown.MAX_SECTIONS - 1) + "\n\n"))
+  assert.ok(tail.text.endsWith("p499\n\n```sh\nls\n```"))
+})

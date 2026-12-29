@@ -100,21 +100,45 @@ test("files ask the helper and keep private contents and odd names safe", () => 
   const row = { key: "file:/home/me/a #1?.png", kind: "file", title: "a #1?.png", subtitle: "/home/me",
     payload: { path: "/home/me/a #1?.png", dir: "/home/me" } }
   assert.deepEqual(Preview.need(row, ctx), { key: "file:/home/me/a #1?.png",
-    args: ["preview-file", "/home/me/a #1?.png"] })
-  const image = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", size: 2048 } })
-  assert.equal(block(image, "image").source, "file:///home/me/a%20%231%3F.png")
+    args: ["--stdin-args", "preview-file"], stdin: JSON.stringify(["/home/me/a #1?.png"]) })
+  const image = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", thumbnail: "/9j/AA==" } })
+  assert.equal(block(image, "image").source, "data:image/jpeg;base64,/9j/AA==")
+  for (const thumbnail of [undefined, "file:///home/me/private.jpg", "A".repeat(174768)]) {
+    const invalid = Preview.build(row, ctx, { state: "ready", reply: { kind: "image", thumbnail } })
+    assert.equal(block(invalid, "image"), undefined)
+    assert.equal(block(invalid, "status").text, "Preview unavailable")
+  }
   const hidden = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", size: 10 } })
   assert.equal(block(hidden, "text"), undefined)
   assert.equal(block(hidden, "status").text, "Contents hidden for private files")
+  const identity = "a".repeat(64)
+  const locked = Preview.build(row, ctx, { state: "ready", reply: { kind: "hidden", revealIdentity: identity } })
+  assert.equal(block(locked, "status").text, "Hidden file — press Ctrl+R to reveal contents")
+  const lockedFolder = Preview.build(row, ctx, { state: "ready",
+    reply: { kind: "hidden", description: "Folder", revealIdentity: identity } })
+  assert.equal(block(lockedFolder, "status").text, "Hidden folder — press Ctrl+R to reveal contents")
+  const revealedCtx = { ...ctx, fileReveal: { path: row.payload.path, identity } }
+  assert.deepEqual(Preview.need(row, revealedCtx), { key: "file-reveal:" + identity + ":/home/me/a #1?.png",
+    args: ["--stdin-args", "reveal-file"], stdin: JSON.stringify(["/home/me/a #1?.png", identity]) })
+  const other = { ...row, payload: { path: "/home/me/.other" } }
+  assert.deepEqual(Preview.need(other, revealedCtx).stdin, JSON.stringify(["/home/me/.other"]))
   const failed = Preview.build(row, ctx, { state: "error" })
   assert.equal(block(failed, "status").text, "Preview unavailable")
+  const failedReveal = Preview.build(row, revealedCtx, { state: "error" })
+  assert.equal(block(failedReveal, "status").text, "Reveal unavailable — reselect the file to review it again")
+  assert.equal(block(failedReveal, "text"), undefined)
   const dir = Preview.build(row, ctx, { state: "ready", reply: { kind: "dir", entries: [], count: 1000, more: true } })
   assert.equal(block(dir, "fields").items.find(i => i.label === "Size").value, "1000+ items")
 })
 
-test("clipboard previews only through the helper, keyed by index and title", () => {
-  const row = { key: "clip:3", kind: "clipcopy", title: "abc", payload: { index: 3, title: "abc" } }
-  assert.deepEqual(Preview.need(row, ctx).args, ["clipboard-preview", "3", "abc"])
+test("clipboard preview sends only the token over argv and writes the key to stdin", () => {
+  const token = "a".repeat(64)
+  const key = "b".repeat(64)
+  const row = { key: "clip:3", kind: "clipcopy", title: "sample", payload: { token, key } }
+  assert.deepEqual(Preview.need(row, ctx), { key: "clip:" + token,
+    args: ["clipboard-preview", token], stdin: key })
+  assert.equal(Preview.need({ ...row, payload: { token } }, ctx), null)
+  assert.equal(Preview.need({ ...row, payload: { token: "3", key } }, ctx), null)
   const shown = Preview.build(row, ctx, { state: "ready", reply: { text: "abc\ndef", chars: 7, lines: 2 } })
   assert.equal(block(shown, "text").text, "abc\ndef")
   assert.equal(block(shown, "meta").text, "7 characters · 2 lines")
@@ -137,4 +161,23 @@ test("byte sizes read naturally", () => {
   assert.equal(Preview.humanBytes(1536), "1.5 KB")
   assert.equal(Preview.humanBytes(250 * 1024 * 1024), "250 MB")
   assert.equal(Preview.humanBytes(-1), "")
+})
+
+test("apps show their icon, comment and launch facts", () => {
+  const app = Preview.build({ key: "app:firefox", kind: "app", title: "Firefox",
+    payload: { icon: "firefox", comment: "Browse the web", categories: ["Network", "WebBrowser", "GTK", "X"],
+      exec: "firefox %u", appId: "firefox.desktop" } }, ctx, null)
+  assert.deepEqual(types(app), ["image", "hero", "text", "fields"])
+  assert.deepEqual(block(app, "image"), { type: "image", source: "firefox", icon: true })
+  assert.deepEqual(block(app, "hero"), { type: "hero", text: "Firefox", mono: false })
+  assert.deepEqual(block(app, "fields").items, [
+    { label: "Category", value: "Network, WebBrowser, GTK", mono: false },
+    { label: "Runs", value: "firefox %u", mono: true },
+    { label: "Desktop ID", value: "firefox.desktop", mono: true }])
+  assert.deepEqual(types(Preview.build({ key: "app:bare", kind: "app", title: "Bare" }, ctx, null)), ["hero"])
+})
+
+test("cached-only rate lookups are keyed apart from live ones", () => {
+  assert.equal(Preview.need(currency, Object.assign({}, ctx, { currencyRates: false })).key,
+    "rates:cached:EUR:GBP,JPY,CHF")
 })

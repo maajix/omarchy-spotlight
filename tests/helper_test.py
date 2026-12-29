@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -5,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import select
 import shutil
 import signal
@@ -509,9 +511,9 @@ class HelperTests(unittest.TestCase):
                         with self.subTest(model=model, fail=fail):
                             if fail:
                                 with self.assertRaisesRegex(HELPER.Denied, "provider failed"):
-                                    run(HELPER.cmd_ai, ["codex", model, "", "false"], b"hello")
+                                    run(HELPER.cmd_ai, ["codex", model, "", "false"], b'{"query": "hello"}')
                             else:
-                                reply = run(HELPER.cmd_ai, ["codex", model, "", "false"], b"hello")
+                                reply = run(HELPER.cmd_ai, ["codex", model, "", "false"], b'{"query": "hello"}')
                                 self.assertEqual(reply["result"]["artifacts"], [])
         self.assertEqual(len(set(directories)), 4)
         self.assertTrue(all(not directory.exists() for directory in directories))
@@ -560,7 +562,7 @@ class HelperTests(unittest.TestCase):
                  mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
                 reply = run(HELPER.cmd_ai, ["opencode", "opencode/model", "",
-                                            "true" if web_search else "false"], b"hello")
+                                            "true" if web_search else "false"], b'{"query": "hello"}')
             self.assertEqual(reply["result"]["artifacts"], [])
         self.assertEqual(len(directories), 2)
         self.assertTrue(all(not directory.exists() for directory in directories))
@@ -571,7 +573,7 @@ class HelperTests(unittest.TestCase):
              mock.patch.object(HELPER, "run_bounded",
                                side_effect=lambda argv, *a, **k: opencode_preflight(argv, False, old)):
             with self.assertRaisesRegex(HELPER.Denied, r"2\.3\.0.*opencode upgrade"):
-                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b"hello")
+                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
 
     def test_opencode_refuses_managed_configuration_before_starting_the_cli(self):
         with tempfile.TemporaryDirectory() as system_config, \
@@ -579,7 +581,7 @@ class HelperTests(unittest.TestCase):
              mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
              mock.patch.object(HELPER, "run_bounded") as bounded:
             with self.assertRaisesRegex(HELPER.Denied, "cannot isolate OpenCode"):
-                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b"hello")
+                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
             bounded.assert_not_called()
 
     def test_opencode_refuses_a_policy_that_is_not_enforced(self):
@@ -602,7 +604,7 @@ class HelperTests(unittest.TestCase):
                                        side_effect=lambda argv, *a, **k: opencode_preflight(
                                            argv, web_search, agents=agents)) as bounded:
                     with self.assertRaisesRegex(HELPER.Denied, "OpenCode"):
-                        run(HELPER.cmd_ai, ["opencode", "", "", str(web_search).lower()], b"hello")
+                        run(HELPER.cmd_ai, ["opencode", "", "", str(web_search).lower()], b'{"query": "hello"}')
                     self.assertEqual([call.args[0][1] for call in bounded.call_args_list],
                                      ["--version", "debug"])
 
@@ -617,7 +619,7 @@ class HelperTests(unittest.TestCase):
         with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
              mock.patch.object(HELPER, "run_bounded", side_effect=fail):
             with self.assertRaisesRegex(HELPER.Denied, "Model unavailable"):
-                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b"hello")
+                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
         answer = {"kind": "answer", "text": "Hi", "commands": []}
         nested = {**answer, "extra": {**answer, "text": "Nested example"}}
         for raw in (json.dumps(answer), "```json\n" + json.dumps(answer) + "\n```",
@@ -647,7 +649,7 @@ class HelperTests(unittest.TestCase):
             effort = "" if provider == "opencode" else "high"
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run) as bounded:
-                reply = run(HELPER.cmd_ai, [provider, "test-model", effort, "true"], b"show me an scp command")
+                reply = run(HELPER.cmd_ai, [provider, "test-model", effort, "true"], b'{"query": "show me an scp command"}')
             self.assertEqual(reply["result"], {**result, "artifacts": []})
             argv, cap, deadline, prompt = bounded.call_args.args
             self.assertEqual(argv[0], "/usr/bin/agent" if provider == "opencode" else provider)
@@ -705,7 +707,7 @@ class HelperTests(unittest.TestCase):
             return b"", False, 0
         with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/codex"), \
              mock.patch.object(HELPER, "run_bounded", side_effect=fake_off):
-            run(HELPER.cmd_ai, ["codex", "", "", "false"], b"hello")
+            run(HELPER.cmd_ai, ["codex", "", "", "false"], b'{"query": "hello"}')
 
     def test_weather_artifacts_require_web_search_and_complete_sourced_values(self):
         from datetime import date, timedelta
@@ -788,7 +790,8 @@ class HelperTests(unittest.TestCase):
         for provider in ("codex", "claude", "opencode"):
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
-                reply = run(HELPER.cmd_ai, [provider, "", "", "true", "Tokyo", "true"], b"weather today")
+                reply = run(HELPER.cmd_ai, [provider, "", "", "true", "true"],
+                             b'{"query": "weather today", "weatherLocation": "Tokyo"}')
             self.assertEqual(reply["result"]["artifacts"][0]["variant"], "forecast")
 
     def test_ai_model_catalogs_follow_local_cli_options(self):
@@ -900,7 +903,7 @@ class HelperTests(unittest.TestCase):
             return b"", False, 0
         with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
              mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
-            reply = run(HELPER.cmd_ai, ["opencode", "", "", "false"], b"hello")
+            reply = run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
         self.assertEqual(reply["result"], {**answer, "artifacts": []})
 
     def test_settings_are_private_by_default_and_bounded(self):
@@ -950,6 +953,11 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(settings["learningEnabled"])
         self.assertEqual(settings["searchEngine"], "g")
 
+    def test_search_engine_rejects_a_trailing_newline(self):
+        # re.match with "$" lets one trailing newline through, and cmd_suggest
+        # then denies the stored engine instead of using the default.
+        self.assertEqual(HELPER.normalize_settings({"searchEngine": "ddg\n"})["searchEngine"], "g")
+
     def test_file_reader_rejects_symlinks_and_oversized_files(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -965,25 +973,17 @@ class HelperTests(unittest.TestCase):
             finally:
                 os.close(fd)
 
-    def _run_cmd_files(self, lines_bytes):
-        original = HELPER.run_bounded
-        HELPER.run_bounded = lambda argv, cap, deadline: (lines_bytes, False)
-        try:
-            with tempfile.TemporaryDirectory() as directory:
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    HELPER.cmd_files([directory, "Downloads"])
-        finally:
-            HELPER.run_bounded = original
+    def _run_cmd_files(self, records, directory="/", truncated=False):
+        with mock.patch.object(HELPER, "run_bounded", return_value=(records, truncated)) as run:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                HELPER.cmd_files([directory, "Downloads"])
+        self.assertIn("--print0", run.call_args.args[0])
         return buf.getvalue()
 
     def _assert_payload_fits_qml(self, payload):
-        # Spotlight.qml checks `text.length` - JS counts UTF-16 code units,
-        # not code points, so a character outside the BMP counts twice
-        # there and once under Python's len(). This is the metric that
-        # actually has to stay under maxHelperPayloadChars (524288); a
-        # Python-len() check alone would pass on exactly the inputs that
-        # break it.
+        # Spotlight.qml checks `text.length`, which counts UTF-16 units: a non-BMP
+        # character counts twice there and once under len().
         utf16_units = len(payload.encode("utf-16-le")) // 2
         self.assertLess(utf16_units, 524288)
         parsed = json.loads(payload)
@@ -992,71 +992,88 @@ class HelperTests(unittest.TestCase):
         return parsed
 
     def test_files_json_stays_under_the_qml_payload_ceiling_on_long_paths(self):
-        # Each row repeats its path across path/name/dir, so a pool of long
-        # real-world paths can clear that ceiling well before FILES_COUNT
-        # does - this is what used to make loadFiles silently fall back to
-        # an empty list.
-        long_lines = "\n".join(
-            "/home/user/" + "x" * 580 + "-Downloads-%04d" % i for i in range(400)
-        ).encode("utf-8") + b"\n"
+        # Each row repeats its path across path/name/dir, so long paths clear the
+        # ceiling before FILES_COUNT does; loadFiles then fell back to an empty list.
+        long_lines = b"\x00".join(
+            ("/home/user/" + "x" * 580 + "-Downloads-%04d" % i).encode("utf-8")
+            for i in range(400)
+        ) + b"\x00"
         parsed = self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
         self.assertLess(len(parsed["files"]), 400)
 
     def test_files_json_stays_under_the_qml_payload_ceiling_with_json_escapes(self):
-        # Control characters are legal in a Linux filename and cmd_files
-        # does not reject them, but each one expands to a 6-char \\uXXXX
-        # escape in JSON regardless of ensure_ascii - a budget estimated
-        # from raw string length, rather than the real serialized size,
-        # undercounts this by up to 6x and can still overflow the ceiling.
+        # Control characters are legal in a filename and become 6-char \\uXXXX
+        # escapes, so a budget estimated from raw length undercounts up to 6x.
         control_component = ("a\x01" * 100)
         line = (
             "/home/user/" + "/".join([control_component] * 3) + "/Downloads%04d"
         )
-        long_lines = "\n".join(line % i for i in range(400)).encode("utf-8") + b"\n"
+        long_lines = b"\x00".join(
+            (line % i).encode("utf-8") for i in range(400)) + b"\x00"
         self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
 
     def test_files_json_stays_under_the_qml_payload_ceiling_with_non_bmp_paths(self):
-        # Non-BMP characters (outside U+0000-U+FFFF, e.g. most emoji) are
-        # exactly the case where Python len() and JS String.length diverge -
-        # this is what the 2x margin in FILES_JSON_BUDGET_CHARS is for. The
-        # component is sized close to FILES_PATH_CHARS so the *budget* is
-        # what stops row-building here, not FILES_COUNT - a short component
-        # would let all 400 rows through under either cutoff and never
-        # actually exercise the margin this test exists to protect.
-        emoji_component = "\U0001F600" * 450  # U+1F600, outside the BMP
+        # Non-BMP characters are where len() and String.length diverge, which the 2x
+        # margin in FILES_JSON_BUDGET_CHARS covers. The component is sized near
+        # FILES_PATH_CHARS so the budget, not FILES_COUNT, stops the rows.
+        emoji_component = "\U0001F600" * 450
         line = "/home/user/" + emoji_component + "/Downloads%04d"
-        long_lines = "\n".join(line % i for i in range(400)).encode("utf-8") + b"\n"
+        long_lines = b"\x00".join(
+            (line % i).encode("utf-8") for i in range(400)) + b"\x00"
         parsed = self._assert_payload_fits_qml(self._run_cmd_files(long_lines))
         self.assertLess(len(parsed["files"]), 400)
 
-    def test_files_truncated_output_drops_the_last_line(self):
-        original = HELPER.run_bounded
-        # A path that would otherwise parse as a perfectly normal hit - the
-        # point is that `truncated=True` alone is enough to drop it, since a
-        # cut mid-path is indistinguishable from a clean one from here.
-        HELPER.run_bounded = lambda argv, cap, deadline: (
-            b"/home/user/real-hit\n/home/user/maybe-cut-off",
-            True,
-        )
-        try:
-            with tempfile.TemporaryDirectory() as directory:
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    HELPER.cmd_files([directory, "hit"])
-        finally:
-            HELPER.run_bounded = original
-
-        parsed = json.loads(buf.getvalue())
-        paths = [f["path"] for f in parsed["files"]]
-        self.assertIn("/home/user/real-hit", paths)
-        self.assertNotIn("/home/user/maybe-cut-off", paths)
+    def test_files_keeps_only_complete_records_even_after_truncation(self):
+        for records in (b"/real-hit\x00/maybe-cut-off", b"/real-hit\x00"):
+            parsed = json.loads(self._run_cmd_files(records, truncated=True))
+            self.assertEqual([f["path"] for f in parsed["files"]], ["/real-hit"])
 
     def test_file_results_carry_sha256_path_fingerprints(self):
-        parsed = json.loads(self._run_cmd_files(b"/home/user/report.txt\n"))
+        parsed = json.loads(self._run_cmd_files(b"/home/user/report.txt\x00"))
         self.assertEqual(
             parsed["files"][0]["id"],
             hashlib.sha256(b"/home/user/report.txt").hexdigest(),
         )
+
+    def test_files_keep_filenames_that_contain_newlines(self):
+        # A newline is a legal filename character. Under NUL framing the path
+        # stays one whole record; splitting on "\n" used to tear it into
+        # fragments that reassembled as other, real paths.
+        parsed = json.loads(self._run_cmd_files(b"/home/user/odd\nname.txt\x00"))
+        self.assertEqual([f["path"] for f in parsed["files"]], ["/home/user/odd\nname.txt"])
+
+    def test_files_drop_a_torn_tail_even_without_the_truncated_flag(self):
+        # The byte cap can cut the last record mid-write; only NUL-terminated
+        # records are complete, whatever the flag says.
+        parsed = json.loads(self._run_cmd_files(b"/home/user/real\x00/home/user/cut"))
+        self.assertEqual([f["path"] for f in parsed["files"]], ["/home/user/real"])
+
+    def test_files_rejects_unexpected_and_lossy_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scope = os.fsencode(directory)
+            records = [
+                b"relative/fragment",
+                scope + b"-sibling/unrelated.txt",
+                scope + b"/../outside.txt",
+                scope + b"/invalid-\xff.txt",
+                scope + b"/valid-\xef\xbf\xbd.txt",
+                b"",
+            ]
+            parsed = json.loads(self._run_cmd_files(b"\x00".join(records), directory))
+        self.assertEqual([f["path"] for f in parsed["files"]], [directory + "/valid-�.txt"])
+
+    @unittest.skipUnless(shutil.which("fd"), "fd is required for an actual search")
+    def test_fd_keeps_a_newline_filename_and_search_root_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "actual").mkdir()
+            (root / "actual" / "report\nnotes.txt").touch()
+            (root / "alias").symlink_to(root / "actual", target_is_directory=True)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                HELPER.cmd_files([str(root / "alias"), "report"])
+        self.assertEqual([item["path"] for item in json.loads(out.getvalue())["files"]],
+                         [str(root / "alias" / "report\nnotes.txt")])
 
     def test_deadline_reaps_the_process_group(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1218,6 +1235,17 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("bang.gh", usage["items"])
         self.assertEqual(usage["contexts"], {})
 
+    def test_usage_item_ids_reject_a_trailing_newline(self):
+        # A "$" anchor still lets one trailing newline through.
+        usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox\n": {"count": 1, "last": 10}}})
+        self.assertEqual(usage["items"], {})
+
+    def test_usage_context_keys_reject_a_trailing_newline(self):
+        # A "$" anchor still lets one trailing newline through.
+        usage = HELPER.normalize_usage({"version": 2, "items": {"app:firefox": {"count": 1, "last": 10}},
+                                        "contexts": {"query:ab\n": {"app:firefox": {"count": 1, "last": 10}}}})
+        self.assertEqual(usage["contexts"], {})
+
     def test_path_fingerprints_are_stable_and_file_metadata_is_verified(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.txt"
@@ -1317,9 +1345,172 @@ class HelperTests(unittest.TestCase):
                     os.environ["HOME"] = old_home
 
 
+class MarketplaceReviewTests(unittest.TestCase):
+    def test_map_preview_reads_coordinates_from_stdin_only(self):
+        with mock.patch.object(HELPER, "fetch_gallery_image", return_value=b"jpeg") as fetch:
+            reply = run(HELPER.cmd_map_preview, [], b'{"latitude": 52.52, "longitude": 13.405, "zoom": 12}')
+        self.assertEqual(reply, {"ok": True, "thumbnail": base64.b64encode(b"jpeg").decode()})
+        self.assertIn("center=13.40500,52.52000", fetch.call_args.args[0])
+        with mock.patch.object(HELPER, "fetch_gallery_image") as fetch:
+            for argv, stdin in ((["52.52", "13.405", "12"], b""),
+                                ([], b'{"latitude": 95, "longitude": 13.4, "zoom": 12}'),
+                                ([], b'{"latitude": 52.5, "longitude": 13.4, "zoom": true}'),
+                                ([], b'{"latitude": 52.5, "longitude": 13.4, "zoom": 12.5}'),
+                                ([], b'{"latitude": "NaN", "longitude": 13.4, "zoom": 12}'),
+                                ([], b'{"latitude": 52.5}'),
+                                ([], b"x" * 300)):
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_map_preview, argv, stdin)
+            fetch.assert_not_called()
+
+    def fake_wl_paste(self, directory, body):
+        script = Path(directory) / "wl-paste"
+        script.write_text("#!/usr/bin/env python3\nimport sys, time\n"
+                          "if '--list-types' in sys.argv:\n"
+                          "    print('text/html'); print('text/plain;charset=utf-8'); sys.exit(0)\n"
+                          "open(sys.argv[0] + '.argv', 'w').write(' '.join(sys.argv[1:]))\n" + body)
+        script.chmod(0o755)
+        return mock.patch.dict(os.environ, PATH=directory + os.pathsep + os.environ.get("PATH", ""))
+
+    def test_paste_text_is_bounded_in_bytes_and_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # A huge clipboard is cut at four bytes per allowed character, and
+            # a split UTF-8 sequence at the cut is dropped, not replaced.
+            with self.fake_wl_paste(directory, "sys.stdout.write('é' * 4000000)\n"):
+                started = time.monotonic()
+                reply = run(HELPER.cmd_paste_text, ["primary", "5"])
+                self.assertLess(time.monotonic() - started, 1.5)
+            self.assertEqual(reply, {"ok": True, "text": "ééééé"})
+            argv = (Path(directory) / "wl-paste.argv").read_text().split()
+            self.assertEqual(argv, ["--no-newline", "--type", "text/plain;charset=utf-8", "--primary"])
+            # A stalled owner is abandoned at the deadline.
+            with self.fake_wl_paste(directory, "sys.stdout.write('ab'); sys.stdout.flush(); time.sleep(10)\n"):
+                started = time.monotonic()
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_paste_text, ["clipboard", "512"])
+                self.assertLess(time.monotonic() - started, HELPER.PASTE_DEADLINE + 1)
+            with self.fake_wl_paste(directory, "sys.stdout.write('USD')\n"):
+                self.assertEqual(run(HELPER.cmd_paste_text, ["clipboard", "3"]), {"ok": True, "text": "USD"})
+        for argv in ([], ["clipboard"], ["secondary", "3"], ["clipboard", "0"], ["clipboard", "-1"],
+                     ["clipboard", "4097"], ["clipboard", "3", "x"]):
+            with self.assertRaises(HELPER.Denied):
+                run(HELPER.cmd_paste_text, argv)
+
+    def test_paste_text_never_pastes_non_plain_types(self):
+        with mock.patch.object(HELPER, "run_bounded", return_value=(b"text/html\nimage/png\n", False, 0)) as bounded:
+            self.assertEqual(run(HELPER.cmd_paste_text, ["clipboard", "512"]), {"ok": True, "text": ""})
+        self.assertEqual(bounded.call_count, 1)
+
+    def test_copy_text_sends_the_text_over_stdin_only(self):
+        with mock.patch.object(HELPER.subprocess, "run") as copy:
+            self.assertEqual(run(HELPER.cmd_copy_text, [], "pässword".encode()), {"ok": True, "copied": 9})
+        self.assertEqual(copy.call_args.args[0], ["wl-copy"])
+        self.assertEqual(copy.call_args.kwargs["input"], "pässword".encode())
+        with mock.patch.object(HELPER.subprocess, "run") as copy:
+            for argv, stdin in ((["text"], b"x"), ([], b"x" * (HELPER.COPY_TEXT_BYTES + 1))):
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_copy_text, argv, stdin)
+            copy.assert_not_called()
+
+    def test_stdin_operands_reach_the_handler_unchanged(self):
+        seen = []
+        def main(argv, stdin):
+            out = io.StringIO()
+            with mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin))), contextlib.redirect_stdout(out):
+                HELPER.main(argv)
+            return json.loads(out.getvalue().splitlines()[-1])
+        with mock.patch.dict(HELPER.COMMANDS, {"probe": (lambda argv: seen.append(argv) or HELPER.emit({}), True)}):
+            self.assertTrue(main(["--stdin-args", "probe"], b'["/home/me/pass word.txt", "x"]')["ok"])
+            for argv, stdin in ((["--stdin-args", "probe"], b""), (["--stdin-args", "probe"], b"{}"),
+                                (["--stdin-args", "probe"], b'["a", 1]'),
+                                (["--stdin-args", "probe"], b"[" + b'"x",' * 5000 + b'"x"]'),
+                                (["--stdin-args", "probe", "extra"], b'["a"]'),
+                                (["--stdin-args", "missing"], b'["a"]')):
+                self.assertFalse(main(argv, stdin)["ok"])
+        self.assertEqual(seen, [["/home/me/pass word.txt", "x"]])
+
+    def test_ai_takes_the_weather_location_from_stdin_only(self):
+        with self.assertRaises(HELPER.Denied):
+            run(HELPER.cmd_ai, ["codex", "", "", "true", "Tokyo", "true"], b'{"query": "weather"}')
+        for stdin in (b"weather today", b'{"query": ""}', b'{"query": "x", "weatherLocation": 5}',
+                      b'{"query": "x", "weatherLocation": "a\\nb"}', b'{"query": "x", "weatherLocation": " Tokyo"}'):
+            with self.assertRaises(HELPER.Denied):
+                run(HELPER.cmd_ai, ["codex", "", "", "true", "true"], stdin)
+
+    def test_ai_answers_never_fetch_gallery_images(self):
+        image = {"title": "Alpine", "description": "Calm", "credit": "Example",
+                 "imageUrl": "https://example.org/a.jpg", "sourceUrl": "https://example.org/license"}
+        answer = {"kind": "answer", "text": "Pictures.", "commands": [],
+                  "artifacts": [{"type": "gallery", "title": "Mountains", "note": "Example images.", "images": [image]}]}
+        def fake_run(command, size, deadline, prompt, **kwargs):
+            kwargs["on_line"](json.dumps({"type": "result", "structured_output": answer}).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=fake_run), \
+             mock.patch.object(HELPER, "local_gallery") as fetch:
+            reply = run(HELPER.cmd_ai, ["claude", "", "", "true"], b'{"query": "mountain wallpapers"}')
+        fetch.assert_not_called()
+        card = reply["result"]["artifacts"][0]
+        self.assertEqual(card["images"][0]["imageUrl"], "https://example.org/a.jpg")
+        self.assertEqual((card["images"][0]["id"], card["images"][0]["previewUrl"]), ("", ""))
+
+    def test_gallery_preview_fetches_only_the_urls_on_stdin(self):
+        def fake_gallery(card, deadline=None):
+            for image in card["images"]:
+                image.update({"id": "b" * 64, "previewUrl": "file:///cache/b.jpg", "error": ""})
+            return card
+        with mock.patch.object(HELPER, "local_gallery", side_effect=fake_gallery) as fetch:
+            reply = run(HELPER.cmd_gallery_preview, [], b'{"imageUrls": ["https://example.org/a.jpg"]}')
+        self.assertEqual(reply["images"], [{"id": "b" * 64, "previewUrl": "file:///cache/b.jpg", "error": ""}])
+        self.assertEqual(fetch.call_count, 1)
+        with mock.patch.object(HELPER, "local_gallery") as fetch:
+            for argv, stdin in ((["https://example.org/a.jpg"], b'{"imageUrls": ["https://example.org/a.jpg"]}'),
+                                ([], b'{"imageUrls": []}'), ([], b'{"imageUrls": [5]}'), ([], b"x"),
+                                ([], json.dumps({"imageUrls": ["https://example.org/a.jpg"] * 9}).encode()),
+                                ([], b'{"imageUrls": ["http://example.org/a.jpg"]}')):
+                with self.assertRaises(HELPER.Denied):
+                    run(HELPER.cmd_gallery_preview, argv, stdin)
+            fetch.assert_not_called()
+
+    def test_chord_and_event_stamps_reject_a_trailing_newline(self):
+        with mock.patch.object(HELPER, "_hypr_dir") as writes:
+            with self.assertRaises(HELPER.Denied):
+                HELPER.cmd_write_binding(["SUPER + K\n"])
+        writes.assert_not_called()
+        with mock.patch.object(HELPER, "read_stdin") as body:
+            with self.assertRaises(HELPER.Denied):
+                HELPER.cmd_write_ics(["20261209T100000Z\n"])
+        body.assert_not_called()
+
+    def test_prefill_text_is_handed_over_in_a_private_file(self):
+        with tempfile.TemporaryDirectory() as runtime, mock.patch.dict(os.environ, XDG_RUNTIME_DIR=runtime):
+            os.chmod(runtime, 0o700)
+            reply = run(HELPER.cmd_write_prefill, [], b"export TOKEN=secret")
+            path = Path(reply["path"])
+            self.assertEqual(path.parent, Path(runtime, "omarchy-spotlight"))
+            self.assertNotIn("secret", path.name)
+            self.assertEqual(path.read_bytes(), b"export TOKEN=secret")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            script = ROOT / "bin" / "spotlight-prefill.bash"
+            shown = subprocess.run(["bash", "-c", 'source "$0" "$1" 2>/dev/null; printf %s "$SPOTLIGHT_PREFILL"',
+                                    str(script), str(path)], env=dict(os.environ, HOME=runtime),
+                                   capture_output=True, timeout=5)
+            self.assertTrue(shown.stdout.endswith(b"export TOKEN=secret"))
+            self.assertFalse(path.exists())
+            outside = Path(runtime, "elsewhere")
+            outside.write_text("not ours")
+            shown = subprocess.run(["bash", "-c", 'source "$0" "$1" 2>/dev/null; printf %s "$SPOTLIGHT_PREFILL"',
+                                    str(script), str(outside)], env=dict(os.environ, HOME=runtime),
+                                   capture_output=True, timeout=5)
+            self.assertNotIn(b"not ours", shown.stdout)
+            self.assertTrue(outside.exists())
+        with self.assertRaises(HELPER.Denied):
+            run(HELPER.cmd_write_prefill, ["export TOKEN=secret"], b"")
+
+
 @contextlib.contextmanager
 def fake_home():
-    """A throwaway $HOME; restores the real one even when the test fails."""
     old = os.environ.get("HOME")
     home = tempfile.mkdtemp()
     os.environ["HOME"] = home
@@ -1331,7 +1522,6 @@ def fake_home():
 
 
 def run(handler, argv=None, stdin=b""):
-    """Run a helper command, feed it `stdin`, return its parsed JSON reply."""
     buf = io.StringIO()
     with mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin))):
         with contextlib.redirect_stdout(buf):
@@ -1363,7 +1553,6 @@ def opencode_preflight(argv, web_search, version=b"opencode v2.3.2\n", agents=No
 
 
 def read_until(proc, marker, timeout=5):
-    """Read an unbuffered stdout pipe until `marker` arrives; no fixed sleeps."""
     data = b""
     fd = proc.stdout.fileno()
     end = time.monotonic() + timeout
@@ -1591,6 +1780,22 @@ class SettingsWriteTests(unittest.TestCase):
             (cfg / "spotlight.json").unlink()
             self.assertFalse(run(HELPER.cmd_read_settings)["settings"]["setupCompleted"])
 
+    def test_file_writers_finish_payloads_that_os_write_accepts_in_pieces(self):
+        real_write = os.write
+        payload = b"0123456789abcdef"
+        with fake_home() as home, \
+                mock.patch.object(HELPER.os, "write", side_effect=lambda fd, data: real_write(fd, bytes(data[:3]))):
+            dirfd = HELPER.home_fd()
+            try:
+                HELPER.write_atomic(dirfd, "atomic", payload)
+                self.assertTrue(HELPER.write_new(dirfd, "new", payload))
+            finally:
+                os.close(dirfd)
+            reply = run(HELPER.cmd_write_ics, ["20261209T100000Z"], payload)
+            self.assertEqual((home / "atomic").read_bytes(), payload)
+            self.assertEqual((home / "new").read_bytes(), payload)
+            self.assertEqual(Path(reply["path"]).read_bytes(), payload)
+
 
 class BindingTests(unittest.TestCase):
     def setUp(self):
@@ -1663,10 +1868,9 @@ class BindingTests(unittest.TestCase):
             })
 
     def test_bound_chords_is_unknown_when_the_compositor_does_not_answer(self):
-        # The regression this guards: omarchy-menu-keybindings --print exits 0
-        # and prints its static entries when the dynamic query fails, so the
-        # chord the tour wants reads as free and gets taken from whatever
-        # already holds it. Asking the compositor makes that state unknown.
+        # --print exits 0 with only its static entries when the dynamic query
+        # fails, so the tour's chord read as free and was taken from whatever held
+        # it. Asking the compositor makes that state unknown.
         self.binds_output = None
         self.print_output = PRINT_FIXTURE
         self.assertEqual(HELPER._bound_chords(), (None, []))
@@ -1694,8 +1898,7 @@ class BindingTests(unittest.TestCase):
     def test_print_never_clears_a_modifier_the_socket_could_not_name(self):
         # --print naming one chord under SUPER is no evidence it named every
         # SUPER bind the socket could not, so the modifier stays unreliable
-        # however rich --print looks. This is where counting entries would
-        # turn into a guess.
+        # however rich --print looks.
         self.print_output = (
             "SUPER + 1 \u2192 Switch to workspace 1\n"
             "SUPER + 2 \u2192 Switch to workspace 2\n").encode("utf-8")
@@ -1773,11 +1976,9 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(HELPER._bound_chords(), (None, []), bad)
 
     def test_a_universal_submap_bind_still_holds_the_chord(self):
-        # A bind under a submap normally waits for that submap to be
-        # entered, but the universal flag is what makes it fire everywhere,
-        # so it occupies the chord in the default map like any other.
-        # Hyprland writes the flag as the string "true", which means Python
-        # truthiness would read "false" as yes.
+        # The universal flag makes a submap bind fire everywhere, so it occupies
+        # the chord in the default map. Hyprland writes the flag as the string
+        # "true", so truthiness would read "false" as yes.
         self.print_output = b""
         for flag, occupied in (("true", True), (True, True), ("TRUE", True),
                                ("false", False), (False, False), ("", False),
@@ -2202,10 +2403,8 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertIsNone(HELPER._menu_resolve_argv("omarchy-dns $CUSTOM_DNS"))
 
     def test_action_does_not_expand_a_variable_that_merely_starts_with_home(self):
-        # $HOMEDIR is a different variable that happens to start with the
-        # same four letters - a substring replace turned it into a
-        # fabricated path instead of leaving it as the unresolved variable
-        # it is, which the token-with-a-$-left-in-it check rejects.
+        # $HOMEDIR is a different variable; a substring replace turned it into a
+        # fabricated path.
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2217,11 +2416,7 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_with_a_single_quoted_home_stays_literal_not_expanded(self):
-        # Single quotes in real Bash mean literal - $HOME under them is
-        # never a variable reference, so the correct argv value is the
-        # literal string "$HOME/a", not an expanded path and not a
-        # rejection (this is now resolvable exactly, not just detectable
-        # as wrong - see the quote-aware tokeniser).
+        # Single quotes are literal in Bash: the argv holds the string "$HOME/a".
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2236,14 +2431,10 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_with_a_quote_concatenation_trick_stays_literal(self):
-        # Bash joins an adjacent quoted and unquoted span into one token
-        # with no whitespace between them, so `'$'HOME/a` - a single-quoted
-        # literal `$` immediately followed by unquoted `HOME/a` - is the
-        # literal string "$HOME/a", never an expansion of $HOME: only the
-        # `$` itself was ever quoted, and unquoted `HOME/a` has no `$` in
-        # it to expand. Found by review: a check that only asks "is the
-        # whole $HOME substring inside quotes" cannot see this, since no
-        # quote in the source spans all of "$HOME".
+        # Bash joins adjacent quoted and unquoted spans, so `'$'HOME/a` is the
+        # literal "$HOME/a": only the `$` is quoted, and `HOME/a` has no `$` to
+        # expand. No quote spans all of "$HOME", so checking for a quoted $HOME
+        # substring misses this.
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2263,13 +2454,8 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_keeps_shell_metacharacters_literal_inside_quotes(self):
-        # ?, &, *, {}, [] only mean anything to a real shell when they are
-        # not quoted - found by review, rejecting them unconditionally (a
-        # regex over the raw string before tokenising) made a harmless,
-        # already-quoted URL query string vanish from the catalogue, the
-        # same false-negative failure this module otherwise avoids on
-        # purpose. omarchy-launch-webapp with a quoted URL is a real,
-        # common shape in the shipped tree.
+        # ?, &, *, {}, [] are literal inside quotes. A quoted URL query for
+        # omarchy-launch-webapp is a common shape in the shipped tree.
         self.assertEqual(
             HELPER._menu_resolve_argv("omarchy-launch-webapp 'https://x.com/?a=1&b=2'"),
             ["omarchy-launch-webapp", "https://x.com/?a=1&b=2"],
@@ -2280,11 +2466,8 @@ class MenuCommandsTests(unittest.TestCase):
         )
 
     def test_action_tilde_expansion_respects_real_token_boundaries(self):
-        # Found by review: a regex checking "is there a ~ somewhere between
-        # a pair of quotes" could match across two separate quoted tokens
-        # rather than within one, falsely treating an unquoted ~ in between
-        # as though it were quoted. A real per-character tokeniser cannot
-        # make that mistake.
+        # A ~ between two separately quoted tokens is unquoted; a regex looking for
+        # a ~ anywhere between quotes treated it as quoted.
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = "/home/test-user"
         try:
@@ -2299,10 +2482,8 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_rejects_redirection_background_and_glob_operators(self):
-        # Real evidence from the review: shlex tokenises these into
-        # syntactically valid-looking argv (">"/"&" as literal tokens)
-        # instead of raising, so the operator blacklist - not shlex itself -
-        # is what has to catch them.
+        # shlex tokenises these into valid-looking argv (">" and "&" as literal
+        # tokens), so the reject set is what has to catch them.
         for action in (
             "omarchy-dns DHCP > /tmp/dns.log",
             "omarchy-dns DHCP 2> /tmp/dns.log",
@@ -2316,11 +2497,8 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertIsNone(HELPER._menu_resolve_argv(action), action)
 
     def test_action_rejects_nonleading_unquoted_tilde(self):
-        # Bash expands ~ after the `=`/`:` in assignment-shaped words, but
-        # this lexer deliberately does not implement the complete assignment
-        # grammar. Passing it through literally would execute a different
-        # argv, so ambiguous non-leading unquoted forms fail closed. A quoted
-        # tilde is unambiguously literal and remains supported.
+        # Bash expands ~ after the `=`/`:` in assignment-shaped words, a grammar
+        # the lexer does not implement. A quoted tilde stays literal.
         for action in (
             "omarchy-probe x=~/foo",
             "omarchy-probe x=a:~/foo",
@@ -2333,20 +2511,13 @@ class MenuCommandsTests(unittest.TestCase):
         )
 
     def test_action_rejects_an_unquoted_newline_as_a_command_separator(self):
-        # Found by review: \n is whitespace to Python's isspace() but a
-        # command separator to real Bash, not a word separator - two lines
-        # are two commands, never one command with an extra argument. This
-        # is the exact failure that reproved the very first review round;
-        # a lexer rewrite reintroduced it by checking isspace() before the
-        # reject-char set that already listed \n.
+        # \n separates commands in Bash, not words: two lines are two commands,
+        # never one command with an extra argument.
         self.assertIsNone(HELPER._menu_resolve_argv("omarchy-a\nomarchy-b"))
 
     def test_action_rejects_named_and_special_tilde_forms(self):
-        # Only `~` alone and `~/...` are ever expanded - found by review,
-        # expanding any leading ~ unconditionally fabricated a path for
-        # `~user` (another user's home directory), `~+` ($PWD) and `~-`
-        # ($OLDPWD), none of which this module can resolve correctly
-        # without guessing.
+        # `~user`, `~+` ($PWD) and `~-` ($OLDPWD) name other paths; only `~` and
+        # `~/...` are expanded.
         for action in ("omarchy-probe ~foo", "omarchy-probe ~foo/bar", "omarchy-probe ~+", "omarchy-probe ~-"):
             self.assertIsNone(HELPER._menu_resolve_argv(action), action)
         old_home = os.environ.get("HOME")
@@ -2361,40 +2532,27 @@ class MenuCommandsTests(unittest.TestCase):
                 os.environ["HOME"] = old_home
 
     def test_action_keeps_an_explicit_empty_quoted_argument(self):
-        # Found by review: '' and "" are legitimate empty arguments in real
-        # Bash, not nothing - dropping them shifts every positional
-        # argument after it, silently calling the command with the wrong
-        # arity.
+        # '' and "" are real empty arguments; dropping one shifts every later
+        # argument.
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe '' tail"), ["omarchy-probe", "", "tail"])
         self.assertEqual(HELPER._menu_resolve_argv('omarchy-probe ""'), ["omarchy-probe", ""])
 
     def test_action_rejects_ansi_c_and_locale_quoting(self):
-        # Found by review: $'...' (ANSI-C quoting) and $"..." (locale
-        # quoting) are real Bash constructs this module does not
-        # implement. Treating the $ as a literal dollar sign here (as it
-        # correctly is inside already-open double quotes, where a lone '
-        # has no special meaning) accepted the action with the wrong
-        # argument - $'abc' means the single argument "abc" in Bash, not a
-        # literal "$" followed by a separately-quoted "abc".
+        # ANSI-C and locale quoting: $'abc' is the argument "abc", not "$"
+        # followed by a quoted "abc".
         self.assertIsNone(HELPER._menu_resolve_argv("omarchy-probe $'abc'"))
         self.assertIsNone(HELPER._menu_resolve_argv('omarchy-probe $"abc"'))
 
     def test_action_keeps_carriage_return_vtab_formfeed_literal_in_a_word(self):
-        # Found by review: Python's str.isspace() is true for \r/\v/\f too,
-        # but Bash's default IFS is only space/tab/newline - those three
-        # are ordinary characters *inside* a Bash word, not separators.
-        # Splitting a word on them shifted positional arguments, the same
-        # class of bug as newline being consumed by isspace() before the
-        # reject check could see it, just narrower in practice.
+        # Bash's IFS is space, tab and newline: \r, \v and \f stay inside the word
+        # although isspace() is true for them.
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe a\rb"), ["omarchy-probe", "a\rb"])
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe a\vb"), ["omarchy-probe", "a\vb"])
         self.assertEqual(HELPER._menu_resolve_argv("omarchy-probe a\fb"), ["omarchy-probe", "a\fb"])
 
     def test_systemctl_action_is_rejected_regardless_of_shape(self):
-        # The exact case Commands.js already refuses by hand (its own
-        # comment: a bare systemctl call costs the marketplace listing its
-        # automatic Verified status) - argv-clean, two tokens, no shell
-        # operator at all, and still must not pass the argv[0] gate.
+        # A bare systemctl call costs the marketplace listing its automatic
+        # Verified status (see Commands.js), even as a clean two-token argv.
         self.assertIsNone(HELPER._menu_resolve_argv("systemctl suspend"))
         self.assertIsNone(HELPER._menu_resolve_argv("systemctl hibernate"))
 
@@ -2420,10 +2578,9 @@ class MenuCommandsTests(unittest.TestCase):
             HELPER._INSTALLED_PACKAGES = original
 
     def test_when_pkg_present_shows_rather_than_hides_on_a_truncated_listing(self):
-        # None now distinctly means "truncated/unknown", not "not yet read"
-        # (that is the "unread" sentinel) - a truncated pacman -Qq listing
-        # must not read as "package absent" for a plain check, nor as
-        # "package present" for a negated one; both must default to shown.
+        # None means truncated, unlike the "unread" sentinel. A truncated listing
+        # must not read as absent for a plain check nor as present for a negated
+        # one; both show the row.
         original = HELPER._INSTALLED_PACKAGES
         HELPER._INSTALLED_PACKAGES = None
         try:
@@ -2447,12 +2604,9 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertFalse(HELPER._menu_when_allows("[[ -f %s/missing ]]" % directory))
 
     def test_when_path_respects_quote_type_for_home_and_tilde_expansion(self):
-        # Found by review: $HOME expands inside double quotes and unquoted
-        # text (real Bash's rule) but never inside single quotes; ~ never
-        # expands under any quoting. A literal directory named "$HOME" or
-        # "~" almost certainly does not exist, so the un-negated condition
-        # is False and the negated one True - if either got expanded, the
-        # real home directory (which does exist) would flip both results.
+        # $HOME expands unquoted or in double quotes, ~ only unquoted. Directories
+        # literally named "$HOME" or "~" do not exist, so a wrong expansion to the
+        # real home would flip both results.
         self.assertFalse(HELPER._menu_when_allows("[[ -d '$HOME' ]]"))
         self.assertTrue(HELPER._menu_when_allows("[[ ! -d '$HOME' ]]"))
         self.assertFalse(HELPER._menu_when_allows('[[ -d "~" ]]'))
@@ -2464,9 +2618,7 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertTrue(HELPER._menu_when_allows('[[ -d "$HOME" ]]'))
 
     def test_when_path_exists_handles_quoted_paths_with_spaces(self):
-        # A quoted path is the normal, equivalent Bash form - the previous
-        # regex captured the quotes themselves as part of the filename, so
-        # `[[ -d "/" ]]` came back False even though `/` plainly exists.
+        # Quotes delimit the path; capturing them made `[[ -d "/" ]]` false.
         self.assertTrue(HELPER._menu_when_allows('[[ -d "/" ]]'))
         self.assertTrue(HELPER._menu_when_allows("[[ -d '/' ]]"))
         with tempfile.TemporaryDirectory() as directory:
@@ -2493,12 +2645,9 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertEqual(merged["personal"]["action"], "omarchy-x")
 
     def test_merge_does_not_leave_a_stale_action_when_an_extension_turns_it_into_a_link(self):
-        # The review's main finding: merging raw dicts (rather than
-        # normalizing each source first, as the real MenuModel.js does)
-        # let a default action survive under an extension's replacement
-        # label even though the extension itself no longer sets `action`
-        # at all - the exact case where the real menu runs nothing and
-        # Spotlight would otherwise have kept running the old command.
+        # Merging raw dicts, instead of normalizing each source first as
+        # MenuModel.js does, kept the default action alive under the extension's
+        # link label, where the real menu runs nothing.
         default_items = HELPER._menu_parse_items(
             json.dumps({"custom": {"label": "Original", "action": "omarchy-x"}}).encode()
         )
@@ -2567,27 +2716,17 @@ class MenuCommandsTests(unittest.TestCase):
                 self.assertFalse(any(row["key"] == "menu:" + item_id for row in rows))
 
     def test_menu_commands_exclude_ids_that_collide_with_commands_js(self):
-        # Keybindings and Screensaver already exist by hand in Commands.js
-        # with different (Screensaver: opposite) behaviour - a second,
-        # differently-behaving row under the same title is a worse outcome
-        # than the menu tree's copy being absent from this catalogue.
-        #
-        # Found by review: asserting id-not-in-emitted-set against
-        # MENU_SKIP_IDS itself is a tautology for a typo'd id (it can never
-        # appear, whether the skip worked or the id was simply never real),
-        # so this checks the actual property that matters - no title this
-        # module emits collides with one of Commands.js's curated titles -
-        # rather than trusting the skip list to grade its own homework.
+        # Keybindings and Screensaver exist in Commands.js with different
+        # (Screensaver: opposite) behaviour. Checked against emitted titles, not
+        # MENU_SKIP_IDS: a typo'd id would never appear either way.
         commands_js_titles = {"Keybindings", "Screensaver"}
         for row in self._fixture_menu_commands():
             self.assertNotIn(row["title"], commands_js_titles, row)
 
     def test_menu_commands_stops_before_exceeding_the_json_budget(self):
-        # Row count and per-label clamps alone do not bound the real
-        # serialized payload; MENU_JSON_BUDGET_CHARS is the defense-in-depth
-        # that actually has to trip. Shrink the budget rather than trying to
-        # organically produce >200000 chars, so the assertion is exact and
-        # not dependent on today's field-length constants.
+        # Row count and label clamps do not bound the serialized payload. The
+        # budget is shrunk so the assertion does not depend on today's field
+        # limits.
         original_default = HELPER._menu_read_default
         original_user = HELPER._menu_read_user
         original_budget = HELPER.MENU_JSON_BUDGET_CHARS
@@ -2670,22 +2809,13 @@ class MenuCommandsTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "bash not available")
 class TokenizeVsBashTests(unittest.TestCase):
-    """A compact differential harness against real Bash - not exhaustive,
-    but the shape of check that actually caught every defect found across
-    review rounds 6-8 (a newline regression, ~user/~+/~- fabrication, a
-    dropped empty quoted argument, ANSI-C/locale quoting), none of which an
-    inline unit test asserting one input/output pair at a time had managed
-    to catch before the bug was already reported by a human reviewer.
+    """A differential check against real Bash, not exhaustive.
 
-    Each action runs for real under `bash -c`, with PATH restricted to a
-    directory of shim executables that record their own argv instead of
-    doing anything - so nothing real ever executes, and the check is
-    self-validating rather than needing a hand-maintained expected-output
-    table: if Bash runs the shim exactly once, _menu_resolve_argv must
-    return that exact argv; if Bash runs it zero times (a syntax error) or
-    more than once (e.g. a newline splitting one action into two
-    commands), _menu_resolve_argv must return None, since this module only
-    ever accepts an action that is unambiguously one single simple command.
+    Each action runs under `bash -c` with PATH limited to shims that only
+    record their argv. If Bash runs a shim exactly once, _menu_resolve_argv
+    must return that argv; zero runs (a syntax error) or several (a newline
+    splitting the action) require None, because only one simple command is
+    ever accepted.
     """
 
     SHIM_NAMES = ("omarchy-probe", "omarchy-a", "omarchy-b")
@@ -2713,11 +2843,8 @@ class TokenizeVsBashTests(unittest.TestCase):
         with tempfile.NamedTemporaryFile(prefix="menu-tokenize-log-", suffix=".jsonl", delete=False) as f:
             logfile = f.name
         try:
-            # cwd is a scratch directory, not the repo: a case like "a > b"
-            # is meant to be *rejected*, precisely because Bash really
-            # would create a file named "b" here - which is exactly what
-            # happens when this harness runs the action for real to find
-            # out, and it must not land in the repo's own working tree.
+            # A scratch cwd: rejected cases such as "a > b" really create "b" when
+            # Bash runs them.
             with tempfile.TemporaryDirectory(prefix="menu-tokenize-cwd-") as cwd:
                 env = {
                     "PATH": self.shimdir,
@@ -2735,13 +2862,9 @@ class TokenizeVsBashTests(unittest.TestCase):
             os.unlink(logfile)
 
     def _assert_agrees_with_bash(self, action):
-        # Over-rejecting is always safe here by this module's own explicit
-        # policy (unrecognised syntax is excluded, never guessed at), so
-        # only one direction is actually a bug: this module accepting an
-        # action and resolving it to something other than what Bash itself
-        # would run it as. A None result is never asserted against Bash -
-        # it is deliberately conservative for several real constructs
-        # (~user, for instance) that Bash would run unambiguously.
+        # Only accepting an action and resolving it differently from Bash is a
+        # bug. None is never checked against Bash: rejecting is deliberately
+        # conservative for constructs Bash would run (~user, for instance).
         invocations = self._bash_invocations(action)
         got = HELPER._menu_resolve_argv(action)
         if got is None:
@@ -2780,11 +2903,8 @@ class TokenizeVsBashTests(unittest.TestCase):
             "omarchy-probe $HOMEDIR/a",
             "omarchy-probe a > b",
             "omarchy-probe a < b",
-            # Not "a & b": backgrounding races bash's own exit against the
-            # shim's file write, since bash -c does not wait on background
-            # jobs before exiting - unreliable to assert here, and the
-            # rejection is already pinned deterministically by the plain
-            # unit tests above.
+            # Not "a & b": bash -c does not wait for background jobs, so the shim's
+            # write races bash's exit. The unit tests above pin that rejection.
             "omarchy-probe a && b",
             "omarchy-probe a || b",
             "omarchy-probe a; b",
@@ -2804,8 +2924,6 @@ class TokenizeVsBashTests(unittest.TestCase):
 
 
 class ToggleStatesTests(unittest.TestCase):
-    """The switch in the result list is only ever as honest as this probe."""
-
     def _states(self):
         """Flag files only: the command probes get their own tests."""
         with mock.patch.dict(HELPER.TOGGLE_PROBES, {}, clear=True):
@@ -3186,8 +3304,6 @@ class CurrencyTests(unittest.TestCase):
 
 
 class PreviewTests(unittest.TestCase):
-    """The preview pane's helper calls: bounded, re-identified, and private by default."""
-
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -3265,7 +3381,7 @@ class PreviewTests(unittest.TestCase):
         (self.home / "blob.bin").write_bytes(b"\x7fELF\x00\x01")
         self.assertEqual(self.call("preview-file", str(self.home / "blob.bin"))["kind"], "binary")
         (self.home / "pic.png").write_bytes(b"\x89PNG")
-        self.assertEqual(self.call("preview-file", str(self.home / "pic.png"))["kind"], "image")
+        self.assertEqual(self.call("preview-file", str(self.home / "pic.png"))["kind"], "binary")
         fifo = self.home / "pipe"
         os.mkfifo(fifo)
         self.assertEqual(self.call("preview-file", str(fifo))["kind"], "other")
@@ -3299,24 +3415,279 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(reply["kind"], "hidden", name)
             self.assertNotIn("SECRET", json.dumps(reply))
 
+    def test_credential_files_and_directories_only_show_metadata(self):
+        project = self.home / "project"
+        kube = project / ".kube"
+        docker = project / ".docker"
+        kube.mkdir(parents=True)
+        docker.mkdir()
+        kube_config = kube / "config"
+        docker_config = docker / "config.json"
+        npm_config = project / ".npmrc"
+        for path in (kube_config, docker_config, npm_config):
+            path.write_text("example credential settings")
+        # Cover both a public name for a protected target and a protected
+        # name for a file stored elsewhere.
+        kube_alias = project / "cluster"
+        kube_alias.symlink_to(kube)
+        npm_alias = project / "npm-settings.txt"
+        npm_alias.symlink_to(npm_config)
+        shared = project / "shared.txt"
+        shared.write_text("shared settings")
+        (docker / "settings.txt").symlink_to(shared)
+
+        with mock.patch.object(HELPER, "_preview_regular_file") as read, \
+                mock.patch.object(HELPER, "_preview_directory") as list_dir:
+            for path in (kube_config, docker_config, npm_config, kube_alias / "config",
+                         npm_alias, docker / "settings.txt"):
+                with self.subTest(path=path):
+                    for args in (("preview-file", str(path)), ("reveal-file", str(path), "a" * 64)):
+                        reply = self.call(*args)
+                        self.assertEqual(reply["kind"], "hidden")
+                        self.assertTrue({"text", "thumbnail", "revealIdentity"}.isdisjoint(reply))
+            for path in (kube, docker, kube_alias):
+                with self.subTest(path=path):
+                    for command in ("preview-file", "browse-directory"):
+                        reply = self.call(command, str(path))
+                        self.assertEqual(reply["kind"], "hidden")
+                        self.assertNotIn("entries", reply)
+            read.assert_not_called()
+            list_dir.assert_not_called()
+
+    def test_file_preview_opens_the_selected_path_once(self):
+        target = self.home / "notes.txt"
+        target.write_text("notes")
+        alias = self.home / "alias.txt"
+        alias.symlink_to(target)
+        with mock.patch.object(HELPER.os, "open", wraps=os.open) as opened:
+            self.assertEqual(self.call("preview-file", str(alias))["text"], "notes")
+        pin, readable = (call.args for call in opened.call_args_list)
+        self.assertEqual(pin[0], str(alias))
+        self.assertTrue(pin[1] & os.O_PATH)
+        self.assertRegex(readable[0], r"\A/proc/self/fd/[0-9]+\Z")
+        self.assertFalse(readable[1] & os.O_PATH)
+
+    def test_preview_discards_output_if_the_opened_path_changes_during_the_read(self):
+        file = self.home / "notes.txt"
+        file.write_text("notes")
+        folder = self.home / "documents"
+        folder.mkdir()
+        for command, path in (("preview-file", file), ("browse-directory", folder)):
+            with self.subTest(path=path):
+                changed_path = self.home / ".docker" / path.name
+                with mock.patch.object(HELPER, "_preview_opened_path",
+                                       side_effect=[str(path), str(path), str(changed_path)]):
+                    self.assertEqual(self.call(command, str(path)), {"ok": False, "error": "file changed"})
+
+    def test_image_preview_passes_only_the_opened_bytes_to_the_decoder(self):
+        image = self.home / "sample.png"
+        payload = b"\x89PNG\r\n\x1a\nexample"
+        image.write_bytes(payload)
+        alias = self.home / "album-entry"
+        alias.symlink_to(image)
+        jpeg = b"\xff\xd8\xfftest"
+
+        def normalize(original, output, run, *, geometry, output_bytes):
+            self.assertNotEqual(original, str(image))
+            self.assertEqual(Path(original).read_bytes(), payload)
+            self.assertEqual(geometry, "512x512")
+            self.assertEqual(output_bytes, HELPER.PREVIEW_THUMBNAIL_BYTES)
+            return jpeg
+
+        with mock.patch.object(HELPER, "normalize_image", side_effect=normalize):
+            reply = self.call("preview-file", str(alias))
+        self.assertEqual(reply["kind"], "image")
+        self.assertEqual(base64.b64decode(reply["thumbnail"]), jpeg)
+        self.assertNotIn(str(image), json.dumps(reply))
+
+    @unittest.skipUnless(shutil.which("magick"), "ImageMagick is not installed")
+    def test_image_preview_normalizes_a_real_png(self):
+        image = self.home / "image.png"
+        subprocess.run(["magick", "-size", "900x600", "xc:blue", str(image)], check=True)
+        result = subprocess.run([sys.executable, str(HELPER_PATH), "preview-file", str(image)],
+                                env=os.environ.copy(), check=True, capture_output=True, timeout=10)
+        reply = json.loads(result.stdout)
+        self.assertEqual(reply["kind"], "image")
+        jpeg = base64.b64decode(reply["thumbnail"], validate=True)
+        self.assertLessEqual(len(jpeg), HELPER.PREVIEW_THUMBNAIL_BYTES)
+        dimensions = subprocess.run(["magick", "identify", "-format", "%m %w %h", "JPEG:-"],
+                                    input=jpeg, check=True, capture_output=True).stdout
+        self.assertEqual(dimensions, b"JPEG 512 341")
+
+        target = self.home / "extensionless"
+        image.rename(target)
+        image.symlink_to(target)
+        linked = self.call("preview-file", str(image))
+        self.assertEqual(linked["kind"], "image")
+        self.assertEqual(linked["description"], "image/png")
+
+    @unittest.skipUnless(shutil.which("magick"), "ImageMagick is not installed")
+    def test_detailed_image_previews_fit_the_thumbnail_budget(self):
+        pixels = b"P6\n512 512\n255\n" + random.Random(0).randbytes(512 * 512 * 3)
+        for extension in ("png", "jpg"):
+            with self.subTest(extension=extension):
+                image = self.home / ("detail." + extension)
+                subprocess.run(["magick", "PPM:-", "-quality", "95", str(image)], input=pixels, check=True)
+                reply = self.call("preview-file", str(image))
+                self.assertEqual(reply["kind"], "image")
+                jpeg = base64.b64decode(reply["thumbnail"], validate=True)
+                self.assertLessEqual(len(jpeg), HELPER.PREVIEW_THUMBNAIL_BYTES)
+
+    def test_image_preview_fails_closed_when_decoder_unavailable(self):
+        image = self.home / "sample.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\nexample")
+        with mock.patch.object(HELPER, "normalize_image", side_effect=HELPER.Denied("decoder missing")):
+            reply = self.call("preview-file", str(image))
+        self.assertEqual(reply["kind"], "binary")
+        self.assertNotIn("thumbnail", reply)
+        self.assertNotIn("text", reply)
+
     def test_bad_paths_are_refused(self):
         for path in ("relative", "", "/" + "a" * HELPER.FILES_PATH_CHARS):
             self.assertFalse(self.call("preview-file", path)["ok"], path)
         self.assertEqual(self.call("preview-file", str(self.home / "gone"))["error"], "file is gone")
 
-    def test_clipboard_preview_requires_the_title_the_user_saw(self):
+    def test_clipboard_tokens_follow_exact_entries_and_expire_when_history_is_cleared(self):
+        state = self.home / ".local" / "state" / "omarchy"
+        state.mkdir(parents=True)
+        history = state / "clipboard-history.json"
+        entries = [{"type": "text", "text": "first\nsecond"}, {"type": "text", "text": "x" * 9000}]
+        history.write_text(json.dumps(entries))
+        listing = self.call("read-clipboard")
+        self.assertTrue(listing["ok"])
+        first, second = [item["token"] for item in listing["items"]]
+        self.assertTrue(HELPER.CLIP_TOKEN_RE.fullmatch(first))
+        self.assertEqual(set(state.iterdir()), {history})
+
+        # A reordered list and an entry with the same flattened title are distinct cases.
+        history.write_text(json.dumps([{"type": "text", "text": "first second"}, *reversed(entries)]))
+        with mock.patch.object(HELPER, "read_stdin", return_value=listing["key"].encode()):
+            reply = self.call("clipboard-preview", first)
+            self.assertEqual((reply["text"], reply["lines"], reply["truncated"]), ("first\nsecond", 2, False))
+            long = self.call("clipboard-preview", second)
+            self.assertEqual(len(long["text"]), HELPER.PREVIEW_LINE_CHARS)
+            self.assertTrue(long["truncated"])
+            self.assertEqual(long["chars"], 9000)
+            self.assertFalse(self.call("clipboard-preview", "0")["ok"])
+            self.assertFalse(self.call("clipboard-preview", "f" * 64)["ok"])
+            self.assertFalse(self.call("clipboard-preview", first, "extra")["ok"])
+            with mock.patch.object(HELPER.subprocess, "run") as copy:
+                self.assertEqual(self.call("clipboard-copy", first)["copied"], 12)
+            self.assertEqual(copy.call_args.args[0], ["wl-copy"])
+            self.assertEqual(copy.call_args.kwargs["input"], b"first\nsecond")
+            history.write_text("[]")
+            self.assertFalse(self.call("clipboard-preview", first)["ok"])
+            self.assertFalse(self.call("clipboard-copy", first)["ok"])
+        history.write_text(json.dumps(entries))
+        fresh = self.call("read-clipboard")
+        self.assertNotEqual(fresh["items"][0]["token"], first)
+        with mock.patch.object(HELPER, "read_stdin", return_value=fresh["key"].encode()):
+            self.assertFalse(self.call("clipboard-preview", first)["ok"])
+
+    def test_clipboard_copy_preserves_utf8_at_the_size_cap(self):
         state = self.home / ".local" / "state" / "omarchy"
         state.mkdir(parents=True)
         (state / "clipboard-history.json").write_text(json.dumps(
-            [{"type": "text", "text": "first\nsecond"}, {"type": "text", "text": "x" * 9000}]))
-        reply = self.call("clipboard-preview", "0", "first second")
-        self.assertEqual((reply["text"], reply["lines"], reply["truncated"]), ("first\nsecond", 2, False))
-        self.assertEqual(self.call("clipboard-preview", "0", "other")["error"], "clipboard entry changed")
-        self.assertFalse(self.call("clipboard-preview", "9", "x")["ok"])
-        long = self.call("clipboard-preview", "1", "x" * HELPER.CLIP_TITLE_CHARS + "…")
-        self.assertEqual(len(long["text"]), HELPER.PREVIEW_LINE_CHARS)
-        self.assertTrue(long["truncated"])
-        self.assertEqual(long["chars"], 9000)
+            [{"type": "text", "text": "a" * (HELPER.CLIP_TEXT_BYTES - 1) + "é"}]))
+        listing = self.call("read-clipboard")
+        with mock.patch.object(HELPER, "read_stdin", return_value=listing["key"].encode()), \
+                mock.patch.object(HELPER.subprocess, "run") as copy:
+            reply = self.call("clipboard-copy", listing["items"][0]["token"])
+        self.assertEqual(reply["copied"], HELPER.CLIP_TEXT_BYTES - 1)
+        self.assertEqual(copy.call_args.kwargs["input"], b"a" * (HELPER.CLIP_TEXT_BYTES - 1))
+
+    def test_hidden_files_need_an_explicit_reveal(self):
+        notes = self.home / ".draft.txt"
+        notes.write_text("Draft notes")
+        alias = self.home / "draft-alias.txt"
+        alias.symlink_to(notes)
+        for path in (notes, alias):
+            with self.subTest(path=path):
+                locked = self.call("preview-file", str(path))
+                self.assertEqual(locked["kind"], "hidden")
+                self.assertRegex(locked["revealIdentity"], r"\A[0-9a-f]{64}\Z")
+                self.assertNotIn("text", locked)
+                self.assertFalse(self.call("reveal-file", str(path))["ok"])
+                self.assertFalse(self.call("reveal-file", str(path), "invalid")["ok"])
+                revealed = self.call("reveal-file", str(path), locked["revealIdentity"])
+                self.assertEqual(revealed["kind"], "text")
+                self.assertEqual(revealed["text"], "Draft notes")
+        # A denylisted secret stays hidden even with the explicit reveal.
+        ssh = self.home / ".ssh"
+        ssh.mkdir(mode=0o700)
+        (ssh / "id_ed25519").write_text("secret")
+        secret = self.call("reveal-file", str(ssh / "id_ed25519"), locked["revealIdentity"])
+        self.assertEqual(secret["kind"], "hidden")
+        self.assertNotIn("revealIdentity", secret)
+        self.assertNotIn("text", secret)
+        # Non-hidden files never needed the reveal in the first place.
+        (self.home / "notes.txt").write_text("plain")
+        self.assertEqual(self.call("preview-file", str(self.home / "notes.txt"))["kind"], "text")
+
+    def test_credential_looking_names_need_an_explicit_reveal(self):
+        documents = self.home / "Documents"
+        documents.mkdir()
+        for name in ("passwords.txt", "api-token.txt", "work.ovpn", "prod.tfvars", "kubeconfig",
+                     "zsh_history", "wallet.dat", "release.jks", "site.htpasswd"):
+            with self.subTest(name=name):
+                path = documents / name
+                path.write_text("secret")
+                locked = self.call("preview-file", str(path))
+                self.assertEqual(locked["kind"], "hidden")
+                self.assertNotIn("text", locked)
+                revealed = self.call("reveal-file", str(path), locked["revealIdentity"])
+                self.assertEqual(revealed.get("text"), "secret")
+        (documents / "notes.txt").write_text("plain")
+        self.assertEqual(self.call("preview-file", str(documents / "notes.txt"))["kind"], "text")
+
+    def test_hidden_folders_need_an_explicit_reveal_before_listing(self):
+        profile = self.home / ".mozilla" / "firefox"
+        profile.mkdir(parents=True)
+        (profile / "logins.json").write_text("{}")
+        locked = self.call("preview-file", str(profile))
+        self.assertEqual(locked["kind"], "hidden")
+        self.assertNotIn("entries", locked)
+        revealed = self.call("reveal-file", str(profile), locked["revealIdentity"])
+        self.assertEqual([entry["name"] for entry in revealed["entries"]], ["logins.json"])
+        # Browsing is the user's explicit step into the folder.
+        self.assertEqual(self.call("browse-directory", str(profile))["kind"], "dir")
+        (self.home / "Pictures").mkdir()
+        self.assertEqual(self.call("preview-file", str(self.home / "Pictures"))["kind"], "dir")
+
+    def test_browsing_skips_the_reveal_only_for_folders(self):
+        documents, hidden = self.home / "Documents", self.home / ".hid"
+        documents.mkdir()
+        hidden.mkdir()
+        for path in (documents / "api-token.txt", hidden / "a.txt"):
+            with self.subTest(path=path.name):
+                path.write_text("secret")
+                reply = self.call("browse-directory", str(path))
+                self.assertEqual(reply["kind"], "hidden")
+                self.assertNotIn("text", reply)
+
+    def test_hidden_reveal_rejects_an_identity_from_a_different_path_or_version(self):
+        path = self.home / ".notes"
+        path.write_text("draft")
+        identity = self.call("preview-file", str(path))["revealIdentity"]
+        other = self.home / ".other"
+        other.write_text("notes")
+        with mock.patch.object(HELPER, "_preview_regular_file") as read:
+            self.assertEqual(self.call("reveal-file", str(other), identity)["error"], "file changed")
+            with mock.patch.object(HELPER.os, "fstat", return_value=other.stat()):
+                self.assertEqual(self.call("reveal-file", str(path), identity)["error"], "file changed")
+            path.write_text("updated draft")
+            self.assertEqual(self.call("reveal-file", str(path), identity)["error"], "file changed")
+            read.assert_not_called()
+        current = self.call("preview-file", str(path))["revealIdentity"]
+        self.assertEqual(self.call("reveal-file", str(path), current)["text"], "updated draft")
+
+    def test_hidden_reveal_discards_a_preview_when_final_identity_differs(self):
+        path = self.home / ".notes"
+        path.write_text("draft")
+        identity = self.call("preview-file", str(path))["revealIdentity"]
+        with mock.patch.object(HELPER, "_preview_file_identity", side_effect=[identity, identity, "0" * 64]):
+            self.assertEqual(self.call("reveal-file", str(path), identity),
+                             {"ok": False, "error": "file changed"})
 
     def test_ssh_preview_reads_the_first_matching_values(self):
         (self.home / ".ssh").mkdir(mode=0o700)
@@ -3434,6 +3805,17 @@ class CurrencyRatesTests(unittest.TestCase):
         self.assertEqual(fetch.call_args[0][0], "https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,GBP,CHF")
         self.assertEqual(list(records), ["USD"])
 
+    def test_batch_deadline_interrupts_a_stalled_fetch_and_restores_alarm(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        start = time.monotonic()
+        with mock.patch.object(HELPER, "CURRENCY_DEADLINE", 0.03), \
+                mock.patch.object(HELPER, "fetch_json", side_effect=lambda *_: time.sleep(2)):
+            with self.assertRaisesRegex(TimeoutError, "currency lookup deadline exceeded"):
+                HELPER.currency_fetch_many("EUR", ["USD"])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+
 
 class SpotifyJamTests(unittest.TestCase):
     def test_redirects_validate_scheme_and_host_before_requesting_next_hop(self):
@@ -3484,6 +3866,17 @@ class SpotifyJamTests(unittest.TestCase):
         follow.assert_called_once()
         self.assertTrue(reply["ok"])
         self.assertEqual(reply["uri"], "spotify:socialsession:AbCdEfGh12345678")
+
+    def test_short_link_deadline_interrupts_a_stalled_redirect_and_restores_alarm(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        start = time.monotonic()
+        with mock.patch.object(HELPER, "JAM_DEADLINE", 0.03), \
+                mock.patch.object(HELPER, "jam_follow", side_effect=lambda *_: time.sleep(2)):
+            with self.assertRaisesRegex(TimeoutError, "jam lookup deadline exceeded"):
+                HELPER.cmd_spotify_jam(["https://spotify.link/AbCdEf12345"])
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
 
     def test_rejects_foreign_hosts_and_schemes(self):
         self.assertFalse(self.run_jam("https://evil.com/socialsession/AbCdEfGh12345678")["ok"])

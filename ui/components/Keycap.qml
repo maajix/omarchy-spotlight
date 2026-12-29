@@ -1,7 +1,6 @@
 import QtQuick
 import qs.Commons
 
-// One key of a shortcut, drawn as a physical cap.
 Rectangle {
   id: cap
 

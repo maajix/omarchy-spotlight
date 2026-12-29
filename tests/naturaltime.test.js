@@ -78,7 +78,6 @@ test("merging a clock onto a day keeps the hour as written", () => {
   const late = new Date(2026, 8, 19, 22, 0, 0)
   assert.equal(stamp(NaturalTime.parseEvent("standup in 3 days at 9:30", late).start), "2026-09-22 09:30")
   assert.equal(stamp(NaturalTime.parseEvent("lunch at 13:00 next monday", late).start), "2026-09-21 13:00")
-  // A clock on its own still rolls forward.
   assert.equal(stamp(NaturalTime.parseEvent("meeting at 9", late).start), "2026-09-20 21:00")
 })
 

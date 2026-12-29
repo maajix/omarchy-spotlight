@@ -32,8 +32,6 @@ test("the real folder outranks noise buried in dotdirs, deterministically", () =
 })
 
 test("match tier is judged on the basename, never the directory", () => {
-  // A deep, unrelated snapshot path containing the query term in `dir`
-  // must not outrank a shallow exact name match.
   const list = [
     file("/home/x/.claude/projects/-home-x-Downloads-Contratos-Thera", true),
     file("/home/x/Downloads", true)
@@ -43,9 +41,6 @@ test("match tier is judged on the basename, never the directory", () => {
 })
 
 test("path depth and hidden segments are a bounded penalty, never a tier crossing", () => {
-  // An exact match buried arbitrarily deep in hidden directories must still
-  // never lose to a merely-substring match near the root - the penalty is
-  // capped under one tier step.
   const deepExact = file("/home/x/.a/.b/.c/.d/.e/.f/.g/.h/.i/.j/downloads", true)
   const shallowSubstring = file("/home/x/my-downloads-archive", true)
   const ranked = FileRank.rank([shallowSubstring, deepExact], "downloads", "/home/x", 8)
@@ -53,8 +48,6 @@ test("path depth and hidden segments are a bounded penalty, never a tier crossin
 })
 
 test("depth/hidden penalty is relative to the searched root, not absolute", () => {
-  // A dotdir the user explicitly navigated into is not penalized for being
-  // hidden - only what lies below the root they searched is.
   const p = FileRank.pathPenalty("/home/x/.config/retroarch", "downloads", "/home/x/.config/retroarch")
   assert.equal(p, 0)
 })
@@ -166,9 +159,9 @@ test("the prefix gap does not distort ordering between two same-tier candidates"
 test("the production call site matches the helper's pattern and term cutoffs", () => {
   // The helper truncates the pattern before splitting it into terms. The
   // production scorer must apply both limits in that order so it never
-  // scores text fd did not require. This is a text check, not a QML runtime
-  // one - there is no QML test harness in this repo - but it pins both
-  // constants and the call shape so a dropped limit fails loudly.
+  // scores text fd did not require. This is a text check, not a runtime one,
+  // but it pins both constants and the call shape so a dropped limit fails
+  // loudly.
   const qml = fs.readFileSync(path.join(ROOT, "Spotlight.qml"), "utf8")
   const helper = fs.readFileSync(path.join(ROOT, "bin", "spotlight-helper"), "utf8")
 

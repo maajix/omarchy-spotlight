@@ -1,7 +1,6 @@
 import QtQuick
 import qs.Commons
 
-// Filled accent button; the one call to action on a surface.
 Rectangle {
   id: pb
 

@@ -42,12 +42,15 @@ ColumnLayout {
       text: (page.artifactSettings.weather || {}).defaultLocation || ""
       placeholderText: "City, region"
       maximumLength: 120
+      ContextMenu.menu: null
       font.family: page.chrome.fontFamily
       font.pixelSize: Style.font.body
       color: page.chrome.foreground
       selectByMouse: true
       onTextEdited: page.commit()
       onEditingFinished: page.commit()
+      Keys.onPressed: function(event) { locationPaste.handleKey(event) }
+      BoundedPaste { id: locationPaste; target: locationField }
       background: Rectangle {
         radius: page.chrome.rowRadius
         color: locationField.activeFocus ? page.chrome.fillHot : page.chrome.fill

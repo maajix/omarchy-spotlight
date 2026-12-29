@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict")
 const test = require("node:test")
 const fs = require("node:fs")
+const Preview = require("../lib/Preview.js")
 const Query = require("../lib/Query.js")
 const source = fs.readFileSync(require("node:path").join(__dirname, "../Spotlight.qml"), "utf8")
 function navigation() {
@@ -51,7 +52,7 @@ test("Tab completes folder names but does not complete regular files", () => {
   assert.equal(Query.completionText({kind: "file", accessory: "File", title: "file.txt"}), "")
 })
 
-// Exercise the production key handler; unaccepted events belong to TextInput.
+// An unaccepted event falls through to the TextInput.
 function keyboard() {
   const root = navigation()
   Object.assign(root, {
@@ -72,12 +73,19 @@ function keyboard() {
   const select = source.match(/  function select\(delta\) \{([\s\S]*?)\n  \}/)
   root.select = new Function("root", "pointerGate", "resultList", "ListView",
     "return function(delta) {" + select[1] + "}")(root, {reset() {}}, {positionViewAtIndex() {}}, {})
-  const copied = []
-  const press = new Function("root", "Qt", "typingGuard", "input", "Util",
+  const copied = [], pasted = []
+  root.copyText = text => copied.push(text)
+  const searchPaste = {handleKey(event) {
+    if (!event.paste) return false
+    event.accepted = true
+    pasted.push(event)
+    return true
+  }}
+  const press = new Function("root", "Qt", "typingGuard", "input", "Util", "searchPaste",
     "return function(event) {" + match[1] + "}")(root, Qt, {restart() {}}, input,
-      {execArgv: argv => copied.push(argv)})
-  return {root, input, copied, key(name, modifiers = 0, text = "") {
-    const event = {key: Qt["Key_" + name], modifiers, text, accepted: false}
+      {execArgv: argv => copied.push(argv)}, searchPaste)
+  return {root, input, copied, pasted, key(name, modifiers = 0, text = "", paste = false) {
+    const event = {key: Qt["Key_" + name], modifiers, text, accepted: false, paste}
     press(event)
     return event
   }}
@@ -141,7 +149,7 @@ test("folder copy preserves selected query text and otherwise copies the entry p
   assert.deepEqual(copied, [])
   input.selectedText = ""
   assert.equal(key("C", 1).accepted, true)
-  assert.deepEqual(copied, [["wl-copy", "--", "/parent/0"]])
+  assert.deepEqual(copied, ["/parent/0"])
 })
 
 test("partial folder listings show the actual displayed count", () => {
@@ -193,4 +201,81 @@ test("a new left selection ends folder browsing", () => {
   assert.deepEqual(root.folderRows, [])
   assert.equal(root.navigatingResults, true)
   assert.equal(root.scheduled, true)
+})
+
+test("Ctrl+R applies only to a locked preview of the current selection", () => {
+  const {root, key} = keyboard()
+  Object.assign(root, {
+    previewFilePath: "/parent/.sample",
+    fileReveal: null,
+    updatePreview() { this.updated = true },
+    cancelPreviewRequest() { this.cancelled = true },
+    schedulePreview() { this.scheduled = true }
+  })
+  for (const name of ["revealSelectedFile", "clearFileReveal"]) {
+    const match = source.match(new RegExp("  function " + name + "\\(\\) \\{([\\s\\S]*?)\\n  \\}"))
+    assert.ok(match, name)
+    root[name] = new Function("root", "Preview", "return function() {" + match[1] + "}")(root, Preview)
+  }
+  const identity = "a".repeat(64)
+  const locked = {state: "ready", reply: {kind: "hidden", revealIdentity: identity}}
+  root.previewData = {...locked, key: "file:/parent/.previous"}
+  assert.equal(key("R", 1).accepted, false)
+  const previewKey = "file:" + root.previewFilePath
+  for (const revealIdentity of [undefined, "invalid", "a".repeat(65)]) {
+    root.previewData = {...locked, key: previewKey, reply: {...locked.reply, revealIdentity}}
+    assert.equal(key("R", 1).accepted, false)
+    assert.equal(root.fileReveal, null)
+  }
+  root.previewData = {...locked, key: previewKey}
+  assert.equal(key("R", 1).accepted, true)
+  assert.deepEqual(root.fileReveal, {path: root.previewFilePath, identity})
+  assert.equal(root.updated, true)
+
+  root.clearFileReveal()
+  assert.equal(root.fileReveal, null)
+  assert.equal(root.previewData, null)
+  assert.equal(root.cancelled, true)
+  assert.equal(root.scheduled, true)
+})
+
+test("paste goes through the bounded reader before any other key handling", () => {
+  for (const aiActive of [false, true]) {
+    const {root, input, pasted, key} = keyboard()
+    root.aiActive = aiActive
+    const event = key("V", 1, "", true)
+    assert.equal(event.accepted, true)
+    assert.equal(pasted.length, 1)
+    assert.equal(input.text, "query")
+    assert.equal(root.folderPath, "/parent")
+  }
+  const {pasted, key} = keyboard()
+  assert.equal(key("V", 0, "v").accepted, false)
+  assert.equal(pasted.length, 0)
+})
+
+// On a folder row, Shift+Enter opens the folder that contains it, not the
+// folder itself, so "Open folder" would read as a second "Open".
+test("Shift+Enter on a folder names the parent it opens, on every file row source", () => {
+  const root = navigation()
+  for (const name of ["fileResultRows", "learnedFileRows"]) {
+    const match = source.match(new RegExp("  function " + name + "\\(([^)]*)\\) \\{([\\s\\S]*?)\\n  \\}"))
+    assert.ok(match, name)
+    root[name] = new Function("root", "return function(" + match[1] + ") {" + match[2] + "}")(root)
+  }
+  const folder = { path: "/home/user/Downloads", name: "Downloads", dir: "/home/user", isDir: true }
+  const file = { path: "/home/user/notes.md", name: "notes.md", dir: "/home/user", isDir: false }
+  Object.assign(root, {
+    fileFor: "d", fileRows: [folder, file], maxFileRows: 10,
+    fileSearchTarget: () => ({ implicit: false, pattern: "d" }),
+    usage: { items: { "file:1": { meta: folder }, "file:2": { meta: file } } }
+  })
+  const proc = { path: "/home/user" }
+  root.folderProcess = proc
+  root.loadFolder(JSON.stringify({ kind: "dir", entries: [folder, file] }), proc)
+  const labels = rows => rows.map(row => [row.accessory, row.secondaryLabel])
+  const expected = [["Folder", "Open parent folder"], ["File", "Open folder"]]
+  assert.deepEqual(labels(root.fileResultRows("d")), expected)
+  assert.deepEqual(labels(root.learnedFileRows()), expected)
+  assert.deepEqual(labels(root.folderRows), expected)
 })
