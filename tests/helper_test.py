@@ -543,6 +543,10 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(config["policies"], [
                 {"action": action, "resource": "*", "effect": "deny"}
                 for action in ("plugin.use", "mcp.use", "skill.use")])
+            # `run` cannot answer OpenCode's search-provider prompt.
+            self.assertEqual(config["websearch"], {"provider": "random"} if web_search else False)
+            self.assertEqual(env["OPENCODE_DISABLE_AUTOUPDATE"], "1")
+            self.assertNotIn("OPENCODE_PASSWORD", env)
             preflight = opencode_preflight(argv, web_search)
             if preflight is not None:
                 return preflight
@@ -551,6 +555,8 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--agent") + 1], "spotlight")
             self.assertEqual(argv[argv.index("--format") + 1], "json")
             self.assertNotIn("--effort", argv)
+            self.assertNotIn("private question", " ".join(argv))
+            self.assertIn(b"User request: private question", args[2])
             kwargs["on_line"](json.dumps({"type": "text", "part": {
                 "type": "text", "id": "part-1", "text": json.dumps(result)}}).encode())
             return b"", False, 0
@@ -558,11 +564,12 @@ class HelperTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {
                     "PWD": "/untrusted/project", "OPENCODE_CONFIG": "/untrusted/config",
                     "OPENCODE_CONFIG_DIR": "/untrusted/config", "OPENCODE_CONFIG_CONTENT": "{}",
-                    "OPENCODE_DB": "/untrusted/database", "OPENCODE_API_KEY": "test-key"}), \
+                    "OPENCODE_DB": "/untrusted/database", "OPENCODE_API_KEY": "test-key",
+                    "OPENCODE_PASSWORD": "server-secret"}), \
                  mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
                 reply = run(HELPER.cmd_ai, ["opencode", "opencode/model", "",
-                                            "true" if web_search else "false"], b'{"query": "hello"}')
+                                            "true" if web_search else "false"], b'{"query": "private question"}')
             self.assertEqual(reply["result"]["artifacts"], [])
         self.assertEqual(len(directories), 2)
         self.assertTrue(all(not directory.exists() for directory in directories))

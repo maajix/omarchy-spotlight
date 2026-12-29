@@ -216,8 +216,8 @@ OPENCODE_MODELS_BYTES = 256 * 1024
 OPENCODE_MODELS_DEADLINE = 4.0
 OPENCODE_PREFLIGHT_BYTES = 1024 * 1024
 OPENCODE_PREFLIGHT_DEADLINE = 20.0
-# `--archived` and the `debug agents` policy output used to verify the
-# generated agent both arrived in 2.3.0; older releases reject the run.
+# Some 2.2 releases reject `--archived`; 2.3.0 is the oldest one checked against
+# the `debug agents` policy output.
 OPENCODE_MIN_VERSION = (2, 3, 0)
 OPENCODE_AGENT_STEPS = 8
 OPENCODE_AGENT_PROMPT = "Return only the requested JSON result. Do not use tools unless allowed."
@@ -1341,7 +1341,6 @@ def catalog_entries(entries):
 
 
 def opencode_models():
-    """Read OpenCode's model catalog, only when the picker asks for it."""
     entries = []
     executable = shutil.which("opencode")
     if not executable:
@@ -3654,7 +3653,6 @@ def ai_stream_event(raw, provider):
 
 
 def ai_opencode_event(raw):
-    """Return a text fragment or a diagnostic from an OpenCode JSONL event."""
     try:
         event = json.loads(raw)
     except (ValueError, UnicodeError):
@@ -3735,7 +3733,9 @@ def opencode_environment(directory, web_search=False):
     config = os.path.join(directory, "config")
     os.mkdir(config, mode=0o700)
     env.update(PWD=directory, OPENCODE_CONFIG_DIR=config,
-               OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_CLAUDE_CODE="1")
+               OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_CLAUDE_CODE="1",
+               # The user's own update setting is isolated away with the rest.
+               OPENCODE_DISABLE_AUTOUPDATE="1")
     # Provider integrations can supply config from the retained session store.
     # Block their executable extensions while retaining provider credentials.
     with open(os.path.join(config, "opencode.json"), "w", encoding="utf-8") as file:
@@ -3750,6 +3750,9 @@ def opencode_environment(directory, web_search=False):
                 "system": OPENCODE_AGENT_PROMPT,
                 "permissions": opencode_permissions(web_search),
             }},
+            # Without a provider OpenCode asks for one, and `run` fails on the
+            # prompt because nobody can answer it.
+            "websearch": {"provider": "random"} if web_search else False,
         }, file)
     return env
 
@@ -4054,8 +4057,7 @@ def cmd_ai(argv):
 
     # Keep Codex and OpenCode away from the shell's cwd and inherited project
     # instructions. Codex gets a private directory through --cd; OpenCode
-    # needs it as the child's working directory so project config discovery
-    # finds the generated agent.
+    # resolves its project from the child's working directory and PWD.
     with (tempfile.TemporaryDirectory(prefix="spotlight-ai-", dir="/tmp")
           if provider in ("codex", "opencode") else nullcontext()) as directory:
         if provider == "codex":
