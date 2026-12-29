@@ -202,6 +202,35 @@ test("install and remove rows leave room for other sources in a mixed list", () 
   assert.equal(count(type("menu: zed")), 30)
 })
 
+test("a row is found by its title, keywords and place, not by the label beside it", () => {
+  const { root, type } = spotlight()
+  const labelled = [
+    { id: "clock", parent: "root", title: "Clock", menu: "clock" },
+    { id: "clock.time", parent: "clock", title: "14:30", subtitle: "Clock", keywords: "noon", description: "Set the hour", argv: ["a"] },
+    { id: "clock.on", parent: "clock", title: "24h", subtitle: "Clock", checked: true, argv: ["b"] },
+    { id: "install.zed", parent: "clock", title: "Zed", subtitle: "Clock", argv: ["c"] },
+    { id: "install.yak", parent: "clock", title: "Yak", subtitle: "Clock", disabled: true, argv: ["d"] },
+    { id: "remove.zed", parent: "clock", title: "Xen", subtitle: "Clock", argv: ["e"] }]
+  root.loadMenuCommands(JSON.stringify({ ok: true, items: labelled }))
+  const found = query => type(query).filter(key => /^(cmd:)?menu:(clock|install|remove)/.test(key))
+  for (const place of ["", "action: ", "menu: ", "menu:clock/"]) {
+    for (const label of ["act", "action", "men", "menu", "ins", "install", "installed", "rem", "remove", "✓"])
+      assert.deepEqual(found(place + label), [], place + label)
+    const id = (place.startsWith("menu:") ? "" : "cmd:") + "menu:clock.time"
+    for (const text of ["14:30", "noon", "hour", "clock 14"]) assert.deepEqual(found(place + text), [id], place + text)
+  }
+  // The labels are still shown.
+  type("menu:clock/")
+  assert.deepEqual(Array.from(root.rows, r => r.accessory), ["Action", "✓", "Install", "✓ Installed", "Remove"])
+  assert.deepEqual(found("clock").map(key => root.rows[root.indexOfKey(key)].accessory),
+    ["Menu", "Action", "✓", "✓ Installed", "Install", "Remove"])
+
+  const times = Array.from({ length: 20 }, (_, i) => ({ id: "clock.t" + i, parent: "clock", title: "14:" + (30 + i), subtitle: "Clock", argv: ["t" + i] }))
+  root.loadMenuCommands(JSON.stringify({ ok: true, items: times }))
+  root.fileResultRows = () => [root.row({ key: "file:/action.yml", kind: "file", title: "action.yml", resultType: "file", matchText: "act" })]
+  assert.ok(type("act").includes("file:/action.yml"))
+})
+
 test("what is installed never makes Remove the default row", () => {
   const { root, type } = spotlight()
   root.loadMenuCommands(JSON.stringify({ ok: true, items: [

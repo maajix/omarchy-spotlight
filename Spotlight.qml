@@ -1391,7 +1391,7 @@ Item {
         key: "cmd:" + c.key,
         kind: c.kind,
         title: c.title, subtitle: c.subtitle,
-        accessory: c.accessory || (isWeb ? "Web" : (isPlugin ? "Plugin" : "Action")),
+        accessory: c.label || (isWeb ? "Web" : (isPlugin ? "Plugin" : "Action")),
         icon: c.icon, iconFont: c.iconFont,
         primaryLabel: c.primaryLabel || (isWeb ? "Open in browser" : (isPlugin ? "Open" : "Run")),
         secondaryLabel: c.secondaryLabel,
@@ -1453,12 +1453,11 @@ Item {
   // its shortcut still launches them from there; an app wins an equal match.
   function menuRows(text) {
     var at = Menu.locate(root.menuItems, text)
-    var specs = Menu.rows(root.menuItems, at)
     var section = Menu.heading(at)
-    var out = []
-    if (at.item ? at.item.apps : at.text) out = root.appRows(at.text)
-    for (var i = 0; i < specs.length; i++) out.push(root.row(specs[i]))
+    var out = (at.item ? at.item.apps : at.text) ? root.appRows(at.text) : []
+    out = out.concat(Menu.rows(root.menuItems, at))
     if (at.text) out = Fuzzy.rank(out, at.text, root.maxViewEntries)
+    out = out.map(function(r) { return r.label ? root.row(Object.assign({ accessory: r.label }, r)) : r })
     if (!root.menuItems.length) {
       out.push(root.row({ key: "menu.status", kind: "noop", icon: "󰣇", primaryLabel: "",
         title: root.menuFailed ? "The Omarchy menu could not be read" : "Loading the Omarchy menu…" }))
