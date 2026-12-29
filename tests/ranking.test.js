@@ -127,7 +127,7 @@ function searchWithBang(query, appTitle) {
   })
   for (const name of ["row", "helperReply", "loadMenuCommands", "appRows", "commandRows", "bangRows", "webFallbackRows",
     "viewCompletionRows", "suggestionResultRows", "globallyRank", "resultSection", "firstSelectableIndex",
-    "rebuild", "targetIndex", "activateSelection"]) {
+    "rebuild", "indexOfKey", "targetIndex", "activateSelection"]) {
     vm.runInContext(qml.match(new RegExp("  function " + name + "\\([^]*?\n  \\}"))[0], context)
     root[name] = context[name]
   }
@@ -173,6 +173,39 @@ test("Docker DB dispatches only after a second Enter", () => {
   assert.deepEqual(commands, [[
     "omarchy-launch-floating-terminal-with-presentation", "omarchy-install-docker-dbs"
   ]])
+})
+
+test("the second Enter only ever runs the row the first one armed", () => {
+  const { root, context } = searchWithBang("docker db")
+  const commands = []
+  root.bumpUsage = () => {}
+  root.dismiss = () => {}
+  root.openUrl = url => commands.push(url)
+  context.Util.execArgv = argv => commands.push(Array.from(argv))
+  vm.runInContext(qml.match(/  function activate\([^]*?\n  \}/)[0], context)
+  root.activate = context.activate
+
+  root.activateSelection(false)
+  const armed = root.armedKey
+  const late = { key: "app:late", kind: "url", title: "Docker DB", resultType: "app", payload: { url: "late" } }
+  root.appRows = () => [root.row(late)]
+  root.rebuild()
+  assert.equal(root.rows[0].key, late.key)
+  assert.equal(root.rows[root.targetIndex()].key, armed)
+
+  root.menuCommands = []
+  root.rebuild()
+  assert.equal(root.rows[root.targetIndex()].key, late.key)
+  root.activateSelection(false)
+  assert.deepEqual(commands, [])
+  assert.equal(root.armedKey, "")
+  root.activateSelection(false)
+  assert.deepEqual(commands, ["late"])
+})
+
+test("a double-click is one click for a result row", () => {
+  // Without a handler Qt reports the second press as another click.
+  assert.match(qml, /onDoubleClicked: \{\}\s+onClicked: function\(mouse\) \{\s+if \(!resultRow\.selectable\) return/)
 })
 
 test("a bang takes Enter over loose matches and search suggestions", () => {

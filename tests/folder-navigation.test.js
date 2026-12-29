@@ -84,8 +84,8 @@ function keyboard() {
   const press = new Function("root", "Qt", "typingGuard", "input", "Util", "searchPaste",
     "return function(event) {" + match[1] + "}")(root, Qt, {restart() {}}, input,
       {execArgv: argv => copied.push(argv)}, searchPaste)
-  return {root, input, copied, pasted, key(name, modifiers = 0, text = "", paste = false) {
-    const event = {key: Qt["Key_" + name], modifiers, text, accepted: false, paste}
+  return {root, input, copied, pasted, key(name, modifiers = 0, text = "", paste = false, isAutoRepeat = false) {
+    const event = {key: Qt["Key_" + name], modifiers, text, accepted: false, paste, isAutoRepeat}
     press(event)
     return event
   }}
@@ -278,4 +278,17 @@ test("Shift+Enter on a folder names the parent it opens, on every file row sourc
   assert.deepEqual(labels(root.fileResultRows("d")), expected)
   assert.deepEqual(labels(root.learnedFileRows()), expected)
   assert.deepEqual(labels(root.folderRows), expected)
+})
+
+test("a held Enter activates once, in the results and while browsing a folder", () => {
+  const {root, key} = keyboard()
+  assert.equal(key("Return", 0, "", false, true).accepted, true)
+  assert.equal(root.openedPath, undefined)
+  root.folderPath = ""
+  let activations = 0
+  root.activateSelection = () => { activations++ }
+  key("Return")
+  for (const name of ["Return", "Enter", "Return"])
+    assert.equal(key(name, 0, "", false, true).accepted, true)
+  assert.equal(activations, 1)
 })

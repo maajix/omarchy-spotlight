@@ -990,9 +990,19 @@ def _menu_merge(default_items, user_items):
     return merged, order
 
 
+MENU_TITLES = (("omarchy-restart-", "restart", "Restart %s"),
+               ("omarchy-refresh-", "reset", "Reset %s config"),
+               ("omarchy-channel-set ", "switch", "Switch to %s channel"))
+
+
 def _menu_title(label, argv):
-    restart = any(os.path.basename(token).startswith("omarchy-restart-") for token in argv)
-    return "Restart " + label if restart and not label.lower().startswith("restart") else label
+    """Update's leaves are bare nouns ("Shell", "Edge") that only make sense
+    under their own heading."""
+    for command, verb, title in MENU_TITLES:
+        if any(os.path.basename(token).startswith(command) for token in argv) \
+                and not label.lower().startswith(verb):
+            return title % label
+    return label
 
 
 def _menu_breadcrumb(item_id, merged):

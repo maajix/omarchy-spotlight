@@ -128,3 +128,20 @@ test("QML discovers plugins and dispatches plugin and appearance actions through
     assert.deepEqual(executed, ["python3", "/helper", "open-appearance-menu", picker])
   }
 })
+
+test("one list decides which rows take a second Enter", () => {
+  const confirmed = entries.filter(c => Commands.needsConfirm("cmd:" + c.key, c.argv)).map(c => c.key)
+  assert.deepEqual(confirmed, ["ses.logout", "ses.reboot", "ses.off"])
+  assert.ok(entries.every(c => c.confirm === undefined), "a flag beside the list")
+  for (const [key, argv, expected] of [
+    ["reminder.clear", ["omarchy", "reminder", "clear"], true],
+    ["cmd:menu:trigger.reminder.clear", ["omarchy-reminder", "clear"], true],
+    ["cmd:menu:trigger.reminder.show", ["omarchy-reminder", "show"], false],
+    ["cmd:menu:update.config.tmux", ["omarchy-anything"], true],
+    ["menu:update.channel.edge", null, true],
+    ["menu:install.development.docker-dbs", null, true],
+    ["menu:update.process.shell", ["omarchy-restart-shell"], false],
+    ["file:/menu:install.x", null, false],
+    ["", undefined, false]
+  ]) assert.equal(Commands.needsConfirm(key, argv), expected, key)
+})

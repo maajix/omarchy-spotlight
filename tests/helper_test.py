@@ -2829,6 +2829,10 @@ class ToggleStatesTests(unittest.TestCase):
         self.assertEqual(HELPER._menu_title("Nightlight", ["omarchy-toggle-nightlight"]),
                          "Nightlight")
         self.assertEqual(HELPER._menu_title("Anything", []), "Anything")
+        terminal = "omarchy-launch-floating-terminal-with-presentation"
+        self.assertEqual(HELPER._menu_title("Tmux", [terminal, "omarchy-refresh-tmux"]), "Reset Tmux config")
+        self.assertEqual(HELPER._menu_title("Edge", [terminal, "omarchy-channel-set edge"]),
+                         "Switch to Edge channel")
 
     def test_the_handler_survives_a_home_it_cannot_use(self):
         with mock.patch.dict(os.environ, {"HOME": "not-absolute"}):

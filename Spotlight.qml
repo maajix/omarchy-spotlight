@@ -1094,7 +1094,8 @@ Item {
       mono: spec.mono === true,
       primaryLabel: spec.primaryLabel || "Open",
       secondaryLabel: spec.secondaryLabel || "",
-      confirm: spec.confirm === true,
+      confirm: spec.confirm === true
+        || Commands.needsConfirm(String(spec.key || ""), spec.payload ? spec.payload.argv : null),
       keywords: String(spec.keywords || "").slice(0, 2048),
       matchText: String(spec.matchText || ""),
       resultType: String(spec.resultType || "intent"),
@@ -1948,7 +1949,14 @@ Item {
   }
 
   function activateSelection(secondary) {
-    root.activate(root.targetIndex(), secondary)
+    var index = root.targetIndex()
+    // The armed row can leave the list between the two presses. The second one
+    // was meant for it, not for whatever took its place.
+    if (root.armedKey && (!root.rows[index] || root.rows[index].key !== root.armedKey)) {
+      root.armedKey = ""
+      return
+    }
+    root.activate(index, secondary)
   }
 
   // The switch moves immediately and the probe confirms it after the detached
@@ -1979,6 +1987,9 @@ Item {
     // action, so Shift+Enter has to confirm as well.
     if (r.confirm && root.armedKey !== r.key) {
       root.armedKey = r.key
+      // Pinned, so a rebuild cannot slide another row under the second press.
+      root.selectedIndex = index
+      root.pinnedKey = r.key
       return
     }
     root.armedKey = ""
@@ -3231,6 +3242,11 @@ Item {
           Keys.onPressed: function(event) {
             typingGuard.restart()
             if (searchPaste.handleKey(event)) return
+            // Holding Enter must not confirm the row it has just armed.
+            if (event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+              event.accepted = true
+              return
+            }
             if (root.aiActive) {
               if (event.key === Qt.Key_Escape) {
                 root.dismiss()
@@ -3540,6 +3556,9 @@ Item {
               onPositionChanged: function(mouse) {
                 root.selectFromPointer(resultRow.index, resultRow, mouse)
               }
+              // Handled, so the second half of a double-click is not another
+              // click and cannot confirm the row the first one armed.
+              onDoubleClicked: {}
               onClicked: function(mouse) {
                 if (!resultRow.selectable) return
                 root.cursorActive = true

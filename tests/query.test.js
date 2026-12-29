@@ -138,3 +138,11 @@ test("query prefixes and colon filters use separate context namespaces", () => {
   assert.equal(Query.contextKey(Query.parse("f report")), "filter:file:report")
   assert.deepEqual(Query.contextKeys(Query.parse("x")), [])
 })
+
+test("a destructive row is the default only as the best match, never by elimination", () => {
+  const noop = { kind: "noop" }, clear = { kind: "shell", confirm: true, resultType: "action" }
+  const web = { kind: "url", resultType: "web" }
+  assert.equal(Query.firstSelectableIndex([clear, web], "clear"), 0)
+  assert.equal(Query.firstSelectableIndex([noop, clear, web], "reminders"), 2)
+  assert.equal(Query.firstSelectableIndex([noop, clear], "reminders"), 0)
+})
