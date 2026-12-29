@@ -2,6 +2,8 @@ const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
 const test = require("node:test")
+const vm = require("node:vm")
+const ArtifactChart = require("../lib/ArtifactChart.js")
 const ThemeColors = require("../lib/ThemeColors.js")
 const { WASH, mix, contrast, distance } = ThemeColors
 
@@ -45,6 +47,24 @@ function grounds(theme, colors) {
     "recommended column": mix(colors.surfaceTop, theme.accent, WASH.tint),
     "diff hunk": mix(colors.background, theme.accent, WASH.tint)
   }
+}
+
+// Runs the card's own paint code: which colours it strokes, over which shading.
+function paintLines(colors, count) {
+  const qml = fs.readFileSync(path.join(__dirname, "..", "ui/artifacts/ChartArtifact.qml"), "utf8")
+  const series = Array.from({ length: count }, (_, index) => ({ label: "S" + index, values: [index + 1, 5 - index, 3] }))
+  const washes = [], strokes = []
+  const ctx = new Proxy({
+    createLinearGradient: () => ({ stops: [], addColorStop(_, stop) { this.stops.push(stop) } }),
+    fill() { if (this.fillStyle.stops) washes.push(...this.fillStyle.stops) },
+    stroke() { if (colors.includes(this.strokeStyle)) strokes.push({ color: this.strokeStyle, washes: [...washes] }) }
+  }, { get: (target, key) => key in target ? target[key] : () => {} })
+  vm.runInNewContext("(function() {" + qml.match(/      onPaint: \{\n([\s\S]*?)\n      \}/)[1] + "})()", {
+    getContext: () => ctx, width: 400, height: 236, ChartMath: ArtifactChart, Util: { alpha: (color, share) => ({ color, share }) },
+    chartCard: { artifact: { variant: "line", labels: ["A", "B", "C"], series }, donut: false, selected: -1, colors,
+                 scale: ArtifactChart.extent(series), chrome: { line: "line", dim: "dim" } }
+  })
+  return strokes
 }
 
 for (const [name, toml] of Object.entries(themes)) {
@@ -95,6 +115,22 @@ for (const [name, toml] of Object.entries(themes)) {
     })
   })
 }
+
+for (const [name, toml] of Object.entries(themes)) {
+  test(`${name}: lines that cross still stand out from what is under them`, () => {
+    const theme = load(toml), colors = ThemeColors.tokens(theme), all = grounds(theme, colors)
+    const strokes = paintLines(ThemeColors.series(theme), 4)
+    assert.equal(strokes.length, 4)
+    for (const { color, washes } of strokes) for (const where of ["tile on card", "tile at the card's foot"])
+      for (const ground of [all[where], ...washes.map(wash => mix(all[where], wash.color, wash.share))])
+        assert.ok(contrast(color, ground) >= 3, `${color} on ${where}: ${contrast(color, ground).toFixed(2)}`)
+  })
+}
+
+test("only a chart with a single line is shaded", () => {
+  const colors = ThemeColors.series(load(themes.everforest))
+  assert.deepEqual([1, 2, 4].map(count => paintLines(colors, count)[0].washes.length), [2, 0, 0])
+})
 
 test("a missing colour falls back, and theme files parse in both spellings", () => {
   assert.deepEqual(ThemeColors.parse('green = "#a6e3a1" # leaf\nblue = \'#89b4fa\'\norange=#fab387\nnot a colour'),

@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(prefix="spotlight-theme-") as directory:
     for name in ("ui", "lib"):
         (directory / name).symlink_to(ROOT / name)
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
+    (directory / "Ui").symlink_to("/usr/share/omarchy/shell/Ui")
     (directory / "shell.qml").write_text('''import Quickshell
 import Quickshell.Io
 import QtQuick

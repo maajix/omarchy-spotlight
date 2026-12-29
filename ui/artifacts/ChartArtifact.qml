@@ -141,7 +141,8 @@ ArtifactCard {
               ctx.closePath(); ctx.fill()
             })
           } else {
-            if (seriesIndex === 0) {
+            // Shading under one of several lines would swallow the ones crossing it.
+            if (data.series.length === 1) {
               var wash = ctx.createLinearGradient(0, top, 0, bottom)
               wash.addColorStop(0, Util.alpha(chartCard.colors[0], 0.24))
               wash.addColorStop(1, Util.alpha(chartCard.colors[0], 0.02))
