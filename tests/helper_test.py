@@ -654,6 +654,36 @@ class HelperTests(unittest.TestCase):
         self.assertEqual("".join(shown), "Hello \u201cyou\u201d\nNext")
         self.assertEqual(reply["result"]["text"], "Hello \u201cyou\u201d\nNext")
 
+    def test_an_emoji_split_between_streamed_pieces_does_not_lose_the_answer(self):
+        def answer(text):
+            return '{"kind":"answer","text":"%s","commands":[]}' % text
+        escaped, raw = answer("Hi \\ud83d\\ude00 ok"), answer("Hi \ud83d\ude00 ok")
+        for pieces, shown in ((escaped.partition("\\ude00"), "Hi \U0001f600 ok"), (list(escaped), "Hi \U0001f600 ok"),
+                              (raw.partition("\ude00"), "Hi \U0001f600 ok"),
+                              (answer("Hi \\ud83d you").partition(" you"), "Hi \ufffd you")):
+            for provider in ("opencode", "claude"):
+                def stream(argv, *args, **kwargs):
+                    preflight = opencode_preflight(argv, False)
+                    if preflight is not None:
+                        return preflight
+                    for piece in pieces:
+                        kwargs["on_line"](json.dumps(
+                            {"type": "text", "part": {"id": "p", "text": piece}} if provider == "opencode" else
+                            {"type": "stream_event", "event": {"delta": {"type": "input_json_delta", "partial_json": piece}}}).encode())
+                    if provider == "claude":
+                        kwargs["on_line"](json.dumps({"type": "result", "result": "".join(pieces)}).encode())
+                    return b"", False, 0
+                # Real UTF-8, as in the helper's own stdout; StringIO takes anything.
+                written = io.BytesIO()
+                with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
+                     mock.patch.object(HELPER, "run_bounded", side_effect=stream), \
+                     mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b'{"query": "hello"}'))), \
+                     contextlib.redirect_stdout(io.TextIOWrapper(written, encoding="utf-8", write_through=True)):
+                    HELPER.cmd_ai([provider, "", "", "false"])
+                    lines = [json.loads(line) for line in written.getvalue().decode().splitlines()]
+                self.assertEqual("".join(line["text"] for line in lines if line["event"] == "progress"), shown)
+                self.assertEqual(lines[-1]["result"]["text"], shown)
+
     def test_ai_only_returns_bounded_suggestions(self):
         result = {"kind": "command", "text": "Run this yourself.",
                   "commands": [{"command": "scp ~/Downloads/photo.png host:/tmp/",

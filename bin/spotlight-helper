@@ -3663,6 +3663,7 @@ def ai_result(raw, provider, allow_weather=False, weather_request=False):
             value = value.get("structured_output") or value.get("result")
             if isinstance(value, str):
                 value = json.loads(value)
+        value = json.loads(join_surrogates(json.dumps(value, ensure_ascii=False)))
     except (UnicodeError, ValueError, AttributeError, TypeError):
         raise Denied("AI returned an invalid response")
     if not isinstance(value, dict) or value.get("kind") not in ("answer", "command", "steps"):
@@ -3779,6 +3780,14 @@ def ai_opencode_event(raw):
     return None, ""
 
 
+def join_surrogates(text):
+    """Joins the two halves of an emoji and replaces a half that has no partner.
+
+    Python cannot write either to stdout, and one would lose the whole answer.
+    """
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def ai_partial_text(fragment):
     """Claude and OpenCode stream the answer as incomplete JSON; only the finished
     prefix of its `text` field is read."""
@@ -3800,9 +3809,11 @@ def ai_partial_text(fragment):
     if raw.endswith("\\"):
         raw = raw[:-1]
     try:
-        return json.loads('"' + raw + '"')
+        text = json.loads('"' + raw + '"')
     except ValueError:
         return ""
+    # A piece may end between the halves; the next one brings the other.
+    return join_surrogates(text[:-1] if "\ud800" <= text[-1:] <= "\udbff" else text)
 
 
 def local_dashboard(card):
@@ -4274,7 +4285,7 @@ def cmd_ai(argv):
         detail = clamp_text("; ".join(diagnostic[-3:]), 240)
         raise Denied(provider_name + " CLI failed" + (": " + detail if detail else "; check its login and connection"))
     if provider == "opencode" and opencode_parts:
-        final = "".join(fragment for part in opencode_parts.values() for fragment in part)
+        final = join_surrogates("".join(fragment for part in opencode_parts.values() for fragment in part))
     if final is None:
         raise Denied("AI did not return a structured answer")
     if provider == "claude":
