@@ -41,6 +41,7 @@ function grounds(theme, colors) {
     card: colors.surface,
     "card top": top,
     "tile on card": mix(top, theme.foreground, WASH.fill),
+    "tile at the card's foot": mix(colors.surface, theme.foreground, WASH.fill),
     "recommended column": mix(colors.surfaceTop, theme.accent, WASH.tint),
     "diff hunk": mix(colors.background, theme.accent, WASH.tint)
   }
@@ -85,9 +86,11 @@ for (const [name, toml] of Object.entries(themes)) {
 
   test(`${name}: eight chart colours stand out from the card and each other`, () => {
     const colours = ThemeColors.series(theme)
+    const { card, "card top": top, "tile on card": tile, "tile at the card's foot": foot } = grounds(theme, colors)
     assert.equal(colours.length, 8)
     colours.forEach((color, index) => {
-      assert.ok(contrast(color, colors.surface) >= 3, color)
+      for (const [where, ground] of Object.entries({ card, top, tile, foot }))
+        assert.ok(contrast(color, ground) >= 3, `${color} on ${where}: ${contrast(color, ground).toFixed(2)}`)
       colours.slice(0, index).forEach(other => assert.ok(distance(color, other) >= 0.1, `${color} and ${other}`))
     })
   })
