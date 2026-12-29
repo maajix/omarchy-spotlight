@@ -134,6 +134,23 @@ test("menu: lists the root in order and drills down to a leaf", () => {
   assert.equal(root.query, "menu:install/browser/")
 })
 
+test("a user's own shutdown entry takes a second Enter, however it is filed or spelled", () => {
+  const { root, context, type, enter } = spotlight()
+  root.loadMenuCommands(JSON.stringify({ ok: true, items: [...items,
+    { id: "system.shutdown", parent: "system", title: "Shutdown", route: "system.shutdown", action: "omarchy system shutdown" },
+    { id: "custom", parent: "root", title: "Custom", menu: "custom" },
+    { id: "custom.off", parent: "custom", title: "Power off now", route: "custom.off", action: "omarchy system shutdown" }
+  ] }))
+  for (const [place, title, id] of [["system", "Shutdown", "system.shutdown"], ["custom", "Power off now", "custom.off"]]) {
+    context.pluginSummonProc.running = false
+    type(`menu:${place}/`)
+    enter(title)
+    assert.equal(context.pluginSummonProc.running, false, title)
+    enter(title)
+    assert.deepEqual(Array.from(context.pluginSummonProc.command), ["python3", "/helper", "open-menu-route", id])
+  }
+})
+
 test("a route runs inside the Omarchy menu, through the helper and by id", () => {
   const { root, context, type, enter, commands } = spotlight()
   type("menu:system/")

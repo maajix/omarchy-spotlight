@@ -2562,6 +2562,8 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertEqual(rows["install.example"]["argv"], ["omarchy-install-example"])
         for item_id in ("external", "install.package", "pick", "fonts"):
             self.assertEqual(rows[item_id]["route"], item_id)
+        # The row has no argv, so this is what tells whether it needs confirming.
+        self.assertEqual(rows["pick"]["action"], "pkill a || b -a")
         self.assertIs(rows["apps"]["apps"], True)
         self.assertNotIn("root", rows)
         for row in rows.values():

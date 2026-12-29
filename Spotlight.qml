@@ -1088,7 +1088,7 @@ Item {
       secondaryLabel: spec.secondaryLabel || "",
       confirm: spec.confirm === true
         || ((spec.kind === "shell" || spec.kind === "menu-route")
-          && Commands.needsConfirm(String(spec.key || ""), spec.payload ? spec.payload.argv : null)),
+          && Commands.needsConfirm(String(spec.key || ""), spec.payload ? spec.payload.argv || spec.payload.action : null)),
       keywords: String(spec.keywords || "").slice(0, 2048),
       matchText: String(spec.matchText || ""),
       resultType: String(spec.resultType || "intent"),

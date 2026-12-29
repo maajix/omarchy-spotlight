@@ -298,6 +298,7 @@ MENU_ACTION_PREFIX = "omarchy-"
 MENU_ARGV_TOKENS = 12
 MENU_ARGV_CHARS = 512
 MENU_LABEL_CHARS = 200
+MENU_ACTION_CHARS = 2000
 MENU_BREADCRUMB_DEPTH = 6
 # An ancestor label repeats in every descendant's subtitle, so one oversized
 # label (possible through the user's extension file) multiplies past the
@@ -1380,7 +1381,8 @@ def _menu_rows():
 
       argv   an Omarchy command that needs no shell, run directly
       route  anything else (shell syntax, other programs, lists built at
-             runtime), which the Omarchy menu runs or opens itself
+             runtime), which the Omarchy menu runs or opens itself; `action`
+             is its shell line, only read to decide whether to confirm it
       menu   the id of a submenu whose rows are in this list
       apps   Omarchy's own application list, which Spotlight has already
     """
@@ -1425,6 +1427,7 @@ def _menu_rows():
                 row["title"] = _menu_title(label, argv)
             else:
                 row["route"] = _menu_route(item_id, merged)
+                row["action"] = entry["action"][:MENU_ACTION_CHARS]
         elif entry["kind"] == "link" and target and target["kind"] == "menu" and not target["provider"]:
             row["menu"] = entry["target"]
         elif entry["kind"] == "link" or entry["provider"]:
