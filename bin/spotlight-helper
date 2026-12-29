@@ -213,6 +213,9 @@ AI_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,191}$")
 AI_EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultra"}
 AI_PROVIDER_LABELS = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 OPENCODE_MODELS_BYTES = 256 * 1024
+# Every connected account is listed, sorted by provider, so a short cut would
+# hide whole providers.
+OPENCODE_MODELS_MAX = 500
 OPENCODE_MODELS_DEADLINE = 4.0
 OPENCODE_PREFLIGHT_BYTES = 1024 * 1024
 OPENCODE_PREFLIGHT_DEADLINE = 20.0
@@ -1332,10 +1335,10 @@ def ai_catalogs():
     return catalogs
 
 
-def catalog_entries(entries):
+def catalog_entries(entries, limit=30):
     return [
         {"id": model, "name": name[:80], "efforts": [e for e in efforts if e in AI_EFFORTS]}
-        for model, name, efforts in entries[:30]
+        for model, name, efforts in entries[:limit]
         if isinstance(model, str) and AI_MODEL_RE.fullmatch(model) and isinstance(name, str)
     ]
 
@@ -1359,11 +1362,11 @@ def opencode_models():
                     continue
                 seen.add(model)
                 entries.append((model, model, []))
-                if len(entries) == 30:
+                if len(entries) == OPENCODE_MODELS_MAX:
                     break
     except (OSError, Denied):
         pass
-    return catalog_entries(entries)
+    return catalog_entries(entries, OPENCODE_MODELS_MAX)
 
 
 def cmd_ai_models(argv):

@@ -842,6 +842,14 @@ class HelperTests(unittest.TestCase):
         with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
              mock.patch.object(HELPER, "run_bounded", return_value=(cli, True, 0)):
             self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])
+        # One signed-in account lists more than 30 models before `opencode/`.
+        many = b"".join(b"account/model-%d\n" % number for number in range(85)) + b"opencode/last\n"
+        for cli, count, last in ((many, 86, "opencode/last"),
+                                 (b"".join(b"a/%d\n" % number for number in range(600)), 500, "a/499")):
+            with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+                 mock.patch.object(HELPER, "run_bounded", return_value=(cli, False, 0)):
+                models = run(HELPER.cmd_ai_models, ["opencode"])["models"]
+            self.assertEqual((len(models), models[-1]["id"]), (count, last))
         with mock.patch.object(HELPER.shutil, "which", return_value=None), \
              mock.patch.object(HELPER, "run_bounded") as bounded:
             self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])

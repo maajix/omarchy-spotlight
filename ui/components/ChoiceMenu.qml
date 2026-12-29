@@ -48,6 +48,7 @@ Rectangle {
     anchors.leftMargin: Style.space(12)
     anchors.rightMargin: Style.space(8)
     text: menu.currentLabel()
+    textFormat: Text.PlainText
     color: menu.chrome.foreground
     font.family: menu.chrome.fontFamily
     font.pixelSize: Style.font.body
@@ -136,6 +137,7 @@ Rectangle {
           anchors.leftMargin: Style.space(10)
           anchors.rightMargin: Style.space(10)
           text: modelData.label
+          textFormat: Text.PlainText
           color: modelData.value === menu.value ? menu.chrome.accent : menu.chrome.foreground
           font.family: menu.chrome.fontFamily
           font.pixelSize: Style.font.body

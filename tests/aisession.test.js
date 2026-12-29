@@ -51,11 +51,12 @@ const event = (type, value, generation = root.aiGeneration) =>
 root.opened = false;
 root.aiModels = {claude: [], codex: [], opencode: [{id: "opencode/model"}]};
 root.loadSettings(JSON.stringify({ok: true, aiModels: {claude: [{id: "sonnet"}], codex: [], opencode: []},
-  settings: {reduceMotion: true, aiEnabled: true, aiProvider: "opencode"}}));
+  settings: {reduceMotion: true, aiEnabled: true, aiProvider: "opencode", aiModel: "opencode/model"}}));
 assert.equal(root.aiModels.opencode[0].id, "opencode/model", 'Local settings reads preserve the fetched OpenCode catalog');
 assert.equal(root.aiModels.claude[0].id, "sonnet", 'Local settings reads still refresh the Claude catalog');
 assert.equal(root.settings.reduceMotion, true, 'The motion preference survives loading settings');
 assert.equal(root.settings.aiProvider, "opencode", 'The OpenCode provider survives loading settings');
+assert.equal(root.settings.aiModel, "opencode/model", 'The OpenCode model survives loading settings');
 root.opened = true;
 
 context.input.text = 'ai: explain DNS resolution';
