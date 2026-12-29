@@ -20,8 +20,8 @@ ArtifactCard {
         required property int index
         Layout.fillWidth: true
         implicitHeight: eventContent.implicitHeight + 28
-        readonly property color tint: modelData.status === "done" ? "#9ce9d1"
-          : modelData.status === "current" ? "#ffd09b" : "#9bd2ff"
+        readonly property color tint: modelData.status === "done" ? timelineCard.chrome.success
+          : modelData.status === "current" ? timelineCard.chrome.warning : timelineCard.chrome.secondary
 
         Rectangle {
           x: 7
@@ -29,7 +29,7 @@ ArtifactCard {
           width: 2
           height: parent.height - 4
           visible: event.index < timelineCard.artifact.entries.length - 1
-          color: "#30a5bdd7"
+          color: timelineCard.chrome.lineHot
         }
         Rectangle {
           x: 0
@@ -37,14 +37,14 @@ ArtifactCard {
           width: 16
           height: 16
           radius: 8
-          color: event.modelData.status === "done" ? event.tint : "#304661"
+          color: event.modelData.status === "done" ? event.tint : timelineCard.chrome.surface
           border.color: event.tint
           border.width: 2
           ArtifactText {
             anchors.centerIn: parent
             visible: event.modelData.status === "done"
             text: "✓"
-            color: "#19283d"
+            color: timelineCard.chrome.background
             font.pixelSize: 10
           }
         }
@@ -53,8 +53,8 @@ ArtifactCard {
           anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32 }
           height: eventContent.implicitHeight + 20
           radius: 14
-          color: event.modelData.status === "current" ? "#16ffd09b" : "#08ffffff"
-          border.color: "#18ffffff"
+          color: event.modelData.status === "current" ? timelineCard.chrome.wash(timelineCard.chrome.warning) : timelineCard.chrome.fill
+          border.color: timelineCard.chrome.line
         }
         ColumnLayout {
           id: eventContent

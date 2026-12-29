@@ -62,8 +62,8 @@ ArtifactCard {
     readonly property var grid: Diagram.grid(diagramCard.artifact.nodes)
     implicitHeight: grid.rows.length * 96 + 12
     radius: 14
-    color: "#18212e48"
-    border.color: "#20ffffff"
+    color: diagramCard.chrome.fill
+    border.color: diagramCard.chrome.line
     function geometry(id) {
       return Diagram.geometry(diagramCard.artifact.nodes.filter(function(node) { return node.id === id })[0], grid, width)
     }
@@ -74,14 +74,18 @@ ArtifactCard {
       onWidthChanged: requestPaint()
       onHeightChanged: requestPaint()
       Connections {
+        target: diagramCard.chrome
+        function onTokensChanged() { links.requestPaint() }
+      }
+      Connections {
         target: diagramCard
         function onSelectedEdgeChanged() { links.requestPaint() }
         function onArtifactChanged() { links.requestPaint() }
       }
       function draw(ctx, edge, selected) {
         var points = Diagram.route(board.geometry(edge.from), board.geometry(edge.to))
-        ctx.globalAlpha = selected ? 1 : .18
-        ctx.strokeStyle = selected ? "#b8e0ff" : "#93c9f5"
+        ctx.globalAlpha = selected ? 1 : .35
+        ctx.strokeStyle = diagramCard.chrome.accentInk
         ctx.lineWidth = selected ? 2.5 : 1.5
         ctx.beginPath(); ctx.moveTo(points[0][0], points[0][1])
         for (var i = 1; i < points.length - 1; i++) {
@@ -127,8 +131,8 @@ ArtifactCard {
         width: position.w
         height: position.h
         radius: 12
-        color: selected ? "#3e5e80" : "#2b4058"
-        border.color: selected || activeFocus ? "#a6d6ff" : "#5c7796"
+        color: Qt.tint(diagramCard.chrome.surface, selected ? diagramCard.chrome.accentFill : diagramCard.chrome.fill)
+        border.color: selected || activeFocus ? diagramCard.chrome.accentInk : diagramCard.chrome.lineHot
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: modelData.label + ": show outgoing connection"

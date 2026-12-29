@@ -346,7 +346,7 @@ FocusScope {
         Text {
           Layout.fillWidth: true
           text: tour.chordCaption
-          color: tour.owner !== "" ? tour.accent : tour.dim
+          color: tour.owner !== "" ? tour.chrome.accentInk : tour.dim
           font.family: tour.fontFamily
           font.pixelSize: Style.font.caption
           horizontalAlignment: Text.AlignHCenter
@@ -393,7 +393,7 @@ FocusScope {
               width: Style.space(8)
               height: width
               radius: width / 2
-              color: recorder.activeFocus ? tour.accent : tour.dim
+              color: recorder.activeFocus ? tour.chrome.accentInk : tour.dim
 
               SequentialAnimation on opacity {
                 running: recorder.activeFocus
@@ -475,7 +475,7 @@ FocusScope {
             Layout.fillWidth: true
             text: tour.statusText
             color: tour.bindingState === "error" || tour.bindingState === "reloadError"
-                   ? Commons.Color.urgent : tour.dim
+                   ? tour.chrome.error : tour.dim
             font.family: tour.fontFamily
             font.pixelSize: Style.font.body
             wrapMode: Text.WordWrap

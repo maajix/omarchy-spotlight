@@ -136,7 +136,7 @@ Rectangle {
           anchors.leftMargin: Style.space(10)
           anchors.rightMargin: Style.space(10)
           text: modelData.label
-          color: modelData.value === menu.value ? menu.chrome.accent : menu.chrome.foreground
+          color: modelData.value === menu.value ? menu.chrome.accentInk : menu.chrome.foreground
           font.family: menu.chrome.fontFamily
           font.pixelSize: Style.font.body
           elide: Text.ElideRight

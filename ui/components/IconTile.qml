@@ -17,7 +17,7 @@ Rectangle {
   Text {
     anchors.centerIn: parent
     text: tile.glyph
-    color: tile.chrome.accent
+    color: tile.chrome.accentInk
     font.family: tile.chrome.fontFamily
     font.pixelSize: tile.glyphSize
   }

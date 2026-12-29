@@ -50,7 +50,7 @@ Item {
       checked: sub.checked
       accent: sub.chrome.accent
       foreground: sub.chrome.foreground
-      knobOn: sub.chrome.onAccent
+      knobOn: sub.chrome.accentLabel
     }
   }
 

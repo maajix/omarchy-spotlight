@@ -29,15 +29,15 @@ ArtifactCard {
           font.family: "monospace"
           font.weight: Font.DemiBold
         }
-        ArtifactText { text: "+" + file.modelData.added; color: "#9be1ba"; font.weight: Font.DemiBold }
-        ArtifactText { text: "−" + file.modelData.removed; color: "#ffb4ac"; font.weight: Font.DemiBold }
+        ArtifactText { text: "+" + file.modelData.added; color: diffCard.chrome.success; font.weight: Font.DemiBold }
+        ArtifactText { text: "−" + file.modelData.removed; color: diffCard.chrome.error; font.weight: Font.DemiBold }
       }
       Rectangle {
         Layout.fillWidth: true
         implicitHeight: lines.implicitHeight + 16
         radius: 12
-        color: "#172332"
-        border.color: "#41617e"
+        color: diffCard.chrome.background
+        border.color: diffCard.chrome.lineHot
         clip: true
         ColumnLayout {
           id: lines
@@ -56,15 +56,15 @@ ArtifactCard {
               required property var modelData
               Layout.fillWidth: true
               implicitHeight: Math.max(code.implicitHeight, 18) + 8
-              color: modelData.kind === "added" ? "#203dd988" : modelData.kind === "removed" ? "#25e3776c"
-                : modelData.kind === "hunk" ? "#1c82b8ed" : "transparent"
+              color: modelData.kind === "added" ? diffCard.chrome.wash(diffCard.chrome.success) : modelData.kind === "removed" ? diffCard.chrome.wash(diffCard.chrome.error)
+                : modelData.kind === "hunk" ? diffCard.chrome.accentFill : "transparent"
               RowLayout {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 4 }
                 spacing: 8
                 ArtifactText {
                   Layout.preferredWidth: 30
                   text: line.modelData.old
-                  color: "#8aa4bb"
+                  color: diffCard.chrome.dim
                   horizontalAlignment: Text.AlignRight
                   font.family: "monospace"
                   font.pixelSize: Style.font.caption + 1
@@ -72,7 +72,7 @@ ArtifactCard {
                 ArtifactText {
                   Layout.preferredWidth: 30
                   text: line.modelData.new
-                  color: "#8aa4bb"
+                  color: diffCard.chrome.dim
                   horizontalAlignment: Text.AlignRight
                   font.family: "monospace"
                   font.pixelSize: Style.font.caption + 1
@@ -80,7 +80,7 @@ ArtifactCard {
                 ArtifactText {
                   Layout.preferredWidth: 12
                   text: line.modelData.kind === "added" ? "+" : line.modelData.kind === "removed" ? "−" : ""
-                  color: line.modelData.kind === "added" ? "#9be1ba" : "#ffb4ac"
+                  color: line.modelData.kind === "added" ? diffCard.chrome.success : diffCard.chrome.error
                   font.family: "monospace"
                 }
                 ArtifactText {
@@ -90,8 +90,7 @@ ArtifactCard {
                   font.family: "monospace"
                   font.pixelSize: Style.font.body
                   wrapMode: Text.WrapAnywhere
-                  color: line.modelData.kind === "added" ? "#c7f4d9" : line.modelData.kind === "removed" ? "#ffccc6"
-                    : line.modelData.kind === "hunk" ? "#a8d6ff" : "#dce5ed"
+                  color: line.modelData.kind === "hunk" ? diffCard.chrome.accentInk : diffCard.chrome.foreground
                 }
               }
             }

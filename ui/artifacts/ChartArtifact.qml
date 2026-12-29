@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 import "../../lib/ArtifactChart.js" as ChartMath
+import "../../lib/ThemeColors.js" as ThemeColors
 
 ArtifactCard {
   id: chartCard
@@ -9,7 +10,7 @@ ArtifactCard {
   sourceUrl: artifact.sourceUrl
   retrievedAt: artifact.retrievedAt
   glyph: "󰄧"
-  readonly property var colors: ["#8acaff", "#c0afff", "#8ae1cd", "#ffd09b", "#f9a8cb", "#e5df89", "#91b6aa", "#a9b6cc"]
+  readonly property var colors: ThemeColors.series(chartCard.chrome.theme)
   property int selected: -1
   readonly property bool donut: artifact.variant === "donut"
   readonly property var scale: ChartMath.extent(artifact.series)
@@ -41,7 +42,7 @@ ArtifactCard {
       text: ChartMath.format(chartCard.artifact.series[0].values[chartCard.headlineIndex])
       font.pixelSize: 42
       font.weight: Font.Light
-      color: "#ffffff"
+      color: chartCard.chrome.foreground
     }
     ColumnLayout {
       Layout.fillWidth: true
@@ -66,8 +67,8 @@ ArtifactCard {
     Layout.fillWidth: true
     implicitHeight: 236
     radius: 14
-    color: "#18212e48"
-    border.color: "#20ffffff"
+    color: chartCard.chrome.fill
+    border.color: chartCard.chrome.line
     activeFocusOnTab: true
     Accessible.role: Accessible.Chart
     Accessible.name: chartCard.artifact.title
@@ -79,7 +80,11 @@ ArtifactCard {
       anchors.fill: parent
       onWidthChanged: requestPaint()
       onHeightChanged: requestPaint()
-      Connections { target: chartCard; function onSelectedChanged() { graph.requestPaint() } }
+      Connections {
+        target: chartCard
+        function onSelectedChanged() { graph.requestPaint() }
+        function onColorsChanged() { graph.requestPaint() }
+      }
       onPaint: {
         var ctx = getContext("2d")
         ctx.reset()
@@ -108,10 +113,10 @@ ArtifactCard {
         ctx.textBaseline = "middle"
         for (var tick = 0; tick <= 4; tick++) {
           var value = chartCard.scale.low + range * tick / 4, row = y(value)
-          ctx.strokeStyle = "#20ffffff"
+          ctx.strokeStyle = chartCard.chrome.line
           ctx.lineWidth = 1
           ctx.beginPath(); ctx.moveTo(left, row); ctx.lineTo(right, row); ctx.stroke()
-          ctx.fillStyle = "#a5bdd7"
+          ctx.fillStyle = chartCard.chrome.dim
           ctx.textAlign = "right"
           ctx.fillText(ChartMath.format(value), left - 9, row)
         }
@@ -136,10 +141,11 @@ ArtifactCard {
               ctx.closePath(); ctx.fill()
             })
           } else {
-            if (seriesIndex === 0) {
+            // Shading under one of several lines would swallow the ones crossing it.
+            if (data.series.length === 1) {
               var wash = ctx.createLinearGradient(0, top, 0, bottom)
-              wash.addColorStop(0, "rgba(138,202,255,0.24)")
-              wash.addColorStop(1, "rgba(138,202,255,0.02)")
+              wash.addColorStop(0, Util.alpha(chartCard.colors[0], 0.24))
+              wash.addColorStop(1, Util.alpha(chartCard.colors[0], 0.02))
               ctx.fillStyle = wash
               ctx.beginPath(); ctx.moveTo(left, y(0))
               entry.values.forEach(function(value, index) { ctx.lineTo(left + index * step, y(value)) })
@@ -161,7 +167,7 @@ ArtifactCard {
           }
           ctx.globalAlpha = 1
         })
-        ctx.fillStyle = "#a5bdd7"
+        ctx.fillStyle = chartCard.chrome.dim
         ctx.textAlign = "center"
         data.labels.forEach(function(label, index) {
           if (count > 8 && index !== count - 1 && index % Math.ceil(count / 6) !== 0) return
@@ -221,7 +227,7 @@ ArtifactCard {
       : chartCard.artifact.labels[chartCard.selected] + "  ·  " + chartCard.artifact.series.map(function(entry) {
         return entry.label + ": " + String(entry.values[chartCard.selected]) + (chartCard.artifact.unit ? " " + chartCard.artifact.unit : "")
       }).join("   ·   ")
-    color: chartCard.selected < 0 ? chartCard.mutedText : "#d8ecff"
+    color: chartCard.selected < 0 ? chartCard.mutedText : chartCard.chrome.foreground
     font.pixelSize: Style.font.body
   }
 }
