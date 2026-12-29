@@ -232,14 +232,6 @@ OPENCODE_MIN_VERSION = (2, 3, 0)
 OPENCODE_AGENT_STEPS = 8
 OPENCODE_AGENT_PROMPT = "Return only the requested JSON result. Do not use tools unless allowed."
 OPENCODE_SYSTEM_CONFIG = "/etc/opencode"
-# This computer and its network, as they start a web address. OpenCode compares
-# an address with its rules as text and has no pattern for a digit, so a public
-# name that begins like one of these is refused too.
-OPENCODE_LOCAL_HOSTS = (
-    "localhost", "localhost/*", "localhost:*", "127.*", "0.0.0.0*",
-    "10.*", *("172.%d.*" % part for part in range(16, 32)), "192.168.*", "169.254.*",
-    "[::*", "[fc*", "[fd*", "[fe8*", "[fe9*", "[fea*", "[feb*",
-)
 TLDR_PAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}$")
 # `{{[-a|--all]}}` is an option alternation; the long form reads best.
 TLDR_OPTION_RE = re.compile(r"\{\{\[[^|\]]*\|([^\]]*)\]\}\}")
@@ -3855,9 +3847,6 @@ def opencode_permissions(web_search):
             {"action": "webfetch", "resource": "*", "effect": "allow"},
             {"action": "websearch", "resource": "*", "effect": "allow"},
         ]
-        # The last matching rule wins, so these take back part of the first one.
-        permissions += [{"action": "webfetch", "resource": scheme + host, "effect": "deny"}
-                        for scheme in ("http://", "https://") for host in OPENCODE_LOCAL_HOSTS]
     return permissions
 
 
@@ -3886,8 +3875,7 @@ def verify_opencode_policy(executable, env, web_search, directory):
         raise Denied("OpenCode changed Spotlight's restricted agent")
     rules = agent.get("permissions")
     if isinstance(rules, list):
-        # Start at the final deny-all rule; the local addresses must still be
-        # denied after the web tools are allowed. OpenCode may append unrelated
+        # Start at the final deny-all rule. OpenCode may append unrelated
         # built-in denies, but any later rule for the web tools must be ours.
         for index in range(len(rules) - len(expected), -1, -1):
             if rules[index:index + len(expected)] != expected:
