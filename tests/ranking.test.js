@@ -111,7 +111,7 @@ function searchWithBang(query, appTitle) {
   const root = {
     opened: true, query, settings: { maxApps: 3, maxResults: 8 }, usage: Frecency.emptyStore(),
     maxAppCandidates: 512, maxAppRows: 12, maxGlobalResults: 50, maxTitleChars: 512, maxSubtitleChars: 512,
-    maxHelperPayloadChars: 524288,
+    maxHelperPayloadChars: 524288, maxPackageRows: 6, menuReply: "",
     pluginCommands: Commands.fromPlugins([{ id: "omarchy.disk-speedtest", name: "Disk Speed Test" }]),
     suggestionRows: query === "g test" ? [query] : [], schedulePreview() {},
     appEntries: q => Apps.sortedEntries(entries, q), appName: Apps.entryName,
@@ -121,7 +121,7 @@ function searchWithBang(query, appTitle) {
   for (const name of ["intentRows", "reminderListRows", "windowRows", "fileResultRows", "clipboardResultRows"])
     root[name] = () => []
   const context = vm.createContext({
-    root, Apps, Commands, Frecency, Fuzzy, Query, Ranking, Web,
+    root, Apps, Commands, Menu: require("../lib/Menu.js"), Frecency, Fuzzy, Query, Ranking, Web,
     Util: { clamp: (value, min, max) => Math.max(min, Math.min(max, value)) },
     displayModel: { clear() {}, append() {} }, pointerGate: { reset() {} }, Qt: { callLater() {} }
   })
@@ -131,8 +131,8 @@ function searchWithBang(query, appTitle) {
     vm.runInContext(qml.match(new RegExp("  function " + name + "\\([^]*?\n  \\}"))[0], context)
     root[name] = context[name]
   }
-  root.loadMenuCommands(JSON.stringify({ ok: true, commands: [
-    { key: "menu:install.development.docker-dbs", title: "Docker DB", confirm: true,
+  root.loadMenuCommands(JSON.stringify({ ok: true, items: [
+    { id: "install.development.docker-dbs", parent: "install.development", title: "Docker DB",
       argv: ["omarchy-launch-floating-terminal-with-presentation", "omarchy-install-docker-dbs"] }
   ] }))
   root.activateSelection(false)

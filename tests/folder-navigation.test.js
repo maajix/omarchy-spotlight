@@ -57,7 +57,7 @@ function keyboard() {
   const root = navigation()
   Object.assign(root, {
     folderPath: "/parent", folderRows: Array.from({length: 12}, (_, i) => ({kind: "file", payload: {path: "/parent/" + i}})),
-    folderIndex: 0, selectedIndex: 4, aiActive: false,
+    folderIndex: 0, selectedIndex: 4, aiActive: false, menuKey: () => false,
     rows: Array.from({length: 12}, (_, i) => ({kind: "file", key: "file:" + i})),
     selectedRowKey() { return this.rows[this.selectedIndex].key },
     enterFolder() { this.entered = true; return true },

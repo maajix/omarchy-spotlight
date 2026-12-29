@@ -140,6 +140,12 @@ test("one list decides which rows take a second Enter", () => {
     ["cmd:menu:update.config.tmux", ["omarchy-anything"], true],
     ["menu:update.channel.edge", null, true],
     ["menu:install.development.docker-dbs", null, true],
+    ["cmd:menu:remove.gaming.steam", null, true],
+    ["cmd:menu:remove.factory-reset", null, true],
+    ["cmd:menu:install.style.font.fira", null, true],
+    ["cmd:menu:install.package", null, false],
+    ["menu:remove.package", null, false],
+    ["menu:remove.gaming.vibes", null, false],
     ["menu:update.process.shell", ["omarchy-restart-shell"], false],
     ["file:/menu:install.x", null, false],
     ["", undefined, false]

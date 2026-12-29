@@ -50,6 +50,7 @@ test("view prefixes offer completions without replacing filtered queries", () =>
   assert.deepEqual(Query.viewCompletions("s"), ["ssh", "services"])
   assert.deepEqual(Query.viewCompletions("dock:"), ["docker"])
   assert.deepEqual(Query.viewCompletions("moun"), ["mounts"])
+  assert.deepEqual(Query.viewCompletions("m"), ["mounts", "menu"])
   assert.deepEqual(Query.viewCompletions("aud"), ["audio"])
   assert.deepEqual(Query.viewCompletions("wif"), ["wifi"])
   assert.deepEqual(Query.viewCompletions("blue"), ["bluetooth"])
