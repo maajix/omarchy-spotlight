@@ -858,6 +858,12 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])
             bounded.assert_not_called()
 
+    def test_long_opencode_ids_keep_the_part_that_tells_them_apart(self):
+        names = ["provider/" + "m" * 183, "provider/" + "m" * 182 + "x"]
+        entries = HELPER.catalog_entries([(name, name, []) for name in names], provider="opencode")
+        self.assertEqual([entry["name"] for entry in entries], names)
+        self.assertEqual(len(HELPER.catalog_entries([("id", names[0], [])])[0]["name"]), 80)
+
     def test_opencode_efforts_come_from_a_private_server_once_it_has_loaded(self):
         server = r"""#!/usr/bin/env python3
 import base64, http.server, json, os, sys

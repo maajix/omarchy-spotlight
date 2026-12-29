@@ -1348,8 +1348,9 @@ def valid_effort(provider, effort):
 
 
 def catalog_entries(entries, limit=30, provider=""):
+    # OpenCode's names are its ids, and two long ones may differ only at the end.
     return [
-        {"id": model, "name": name[:80], "efforts": [e for e in efforts if valid_effort(provider, e)][:12]}
+        {"id": model, "name": name if provider == "opencode" else name[:80], "efforts": [e for e in efforts if valid_effort(provider, e)][:12]}
         for model, name, efforts in entries[:limit]
         if isinstance(model, str) and AI_MODEL_RE.fullmatch(model) and isinstance(name, str)
     ]
