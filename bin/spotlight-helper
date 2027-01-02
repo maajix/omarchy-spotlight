@@ -24,7 +24,7 @@ the ownership check. File components are opened O_NOFOLLOW and must be regular
 files owned by us, which is what keeps a planted symlink, FIFO or device out.
 """
 
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 import base64
 import errno
 import fcntl
@@ -232,6 +232,7 @@ OPENCODE_MIN_VERSION = (2, 3, 0)
 OPENCODE_AGENT_STEPS = 8
 OPENCODE_AGENT_PROMPT = "Return only the requested JSON result. Do not use tools unless allowed."
 OPENCODE_SYSTEM_CONFIG = "/etc/opencode"
+OPENCODE_CONFIG_BYTES = 1024 * 1024
 # This computer and its network, as they start a web address. OpenCode compares
 # an address with its rules as text and has no pattern for a digit, so a public
 # name that begins like one of these is refused too.
@@ -4033,6 +4034,52 @@ def local_dashboard(card):
     return {**card, **system_snapshot(card["focus"], run, home, services)}
 
 
+def opencode_web_search():
+    """The web search choice from the user's own OpenCode.
+
+    It has no default: a provider picked for the user may be a connected account
+    that charges for searches, and `opencode run` cannot ask which one to use.
+    """
+    import sqlite3
+    home = os.path.expanduser("~")
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    choice = None
+    # Both files may exist; the second one wins in OpenCode too.
+    for name in ("opencode.json", "opencode.jsonc"):
+        path = os.path.join(config, "opencode", name)
+        try:
+            with open(path, "rb") as file:
+                text = file.read(OPENCODE_CONFIG_BYTES).decode("utf-8")
+            # A string is matched first, so a // or a comma inside it stays.
+            for pattern in (r"//[^\n]*|/\*.*?\*/", r",(?=\s*[}\]])"):
+                text = re.sub(r'("(?:\\.|[^"\\])*")|' + pattern, lambda match: match[1] or "", text, flags=re.S)
+            settings = json.loads(text or "{}")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            raise Denied("cannot read the web search provider from " + path) from None
+        if isinstance(settings, dict) and settings.get("websearch") is not None:
+            choice = settings["websearch"]
+            if isinstance(choice, dict):
+                choice = choice.get("provider")
+    if choice is None:
+        # An answer to OpenCode's own question is kept in its database.
+        database = quote(os.path.join(data, "opencode", "opencode.db"))
+        try:
+            with closing(sqlite3.connect("file:" + database + "?mode=ro", uri=True, timeout=2)) as store:
+                row = store.execute("SELECT value FROM kv WHERE key = 'websearch:provider'").fetchone()
+            choice = json.loads(row[0]) if row else None
+        except (sqlite3.Error, TypeError, ValueError):
+            pass
+    if choice is False:
+        return False
+    if isinstance(choice, str) and 0 < len(choice) <= 128:
+        return {"provider": choice}
+    raise Denied('OpenCode has no web search provider yet. Add "websearch": {"provider": "exa"} to '
+                 "~/.config/opencode/opencode.json, or turn off AI web search")
+
+
 def opencode_environment(directory, web_search=False):
     """Use only the generated configuration while retaining the login/session store."""
     # The CLI does not offer a switch to bypass managed system config.
@@ -4060,9 +4107,7 @@ def opencode_environment(directory, web_search=False):
                 "system": OPENCODE_AGENT_PROMPT,
                 "permissions": opencode_permissions(web_search),
             }},
-            # Without a provider OpenCode asks for one, and `run` fails on the
-            # prompt because nobody can answer it.
-            "websearch": {"provider": "random"} if web_search else False,
+            "websearch": opencode_web_search() if web_search else False,
         }, file)
     return env
 

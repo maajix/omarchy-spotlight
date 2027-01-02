@@ -11,6 +11,7 @@ import re
 import select
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -544,8 +545,7 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(config["policies"], [
                 {"action": action, "resource": "*", "effect": "deny"}
                 for action in ("plugin.use", "mcp.use", "skill.use")])
-            # `run` cannot answer OpenCode's search-provider prompt.
-            self.assertEqual(config["websearch"], {"provider": "random"} if web_search else False)
+            self.assertEqual(config["websearch"], {"provider": "exa"} if web_search else False)
             self.assertEqual(env["OPENCODE_DISABLE_AUTOUPDATE"], "1")
             self.assertNotIn("OPENCODE_PASSWORD", env)
             preflight = opencode_preflight(argv, web_search)
@@ -562,7 +562,8 @@ class HelperTests(unittest.TestCase):
                 "type": "text", "id": "part-1", "text": json.dumps(result)}}).encode())
             return b"", False, 0
         for web_search in (False, True):
-            with mock.patch.dict(os.environ, {
+            with mock.patch.object(HELPER, "opencode_web_search", return_value={"provider": "exa"}), \
+                 mock.patch.dict(os.environ, {
                     "PWD": "/untrusted/project", "OPENCODE_CONFIG": "/untrusted/config",
                     "OPENCODE_CONFIG_DIR": "/untrusted/config", "OPENCODE_CONFIG_CONTENT": "{}",
                     "OPENCODE_DB": "/untrusted/database", "OPENCODE_API_KEY": "test-key",
@@ -574,6 +575,47 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(reply["result"]["artifacts"], [])
         self.assertEqual(len(directories), 2)
         self.assertTrue(all(not directory.exists() for directory in directories))
+
+    def test_opencode_searches_only_the_way_the_user_chose_in_opencode(self):
+        stored = {"stored": '"tavily"'}
+        cases = (
+            ({"opencode.json": '{"websearch": {"provider": "exa"}}', **stored}, {"provider": "exa"}),
+            ({"opencode.json": '{"websearch": {"provider": "random"}}'}, {"provider": "random"}),
+            ({"opencode.json": '{"websearch": false}', **stored}, False),
+            ({"opencode.json": '{"websearch": {"provider": "exa"}}',
+              "opencode.jsonc": '{"websearch": {"provider": "parallel"}}'}, {"provider": "parallel"}),
+            ({"opencode.jsonc": '{ // note\n"$schema": "https://opencode.ai/config.json", /* a, } */\n'
+                                '"websearch": {"provider": "exa",}, // why\n}'}, {"provider": "exa"}),
+            ({"opencode.json": '{"model": "a/b"}', **stored}, {"provider": "tavily"}),
+            ({"stored": '"random"'}, {"provider": "random"}),
+            ({"stored": "false"}, False),
+            # Nothing chosen: searching anyway could use an account that charges.
+            ({}, None), ({"stored": None}, None), ({"stored": "broken"}, None),
+            ({"opencode.json": '{"websearch": {"provider": 5}}'}, None),
+            ({"opencode.json": "{broken", **stored}, None),
+        )
+        for files, expected in cases:
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as home, \
+                 mock.patch.dict(os.environ, {"HOME": home}):
+                os.environ.pop("XDG_CONFIG_HOME", None)
+                os.environ.pop("XDG_DATA_HOME", None)
+                config, data = Path(home, ".config", "opencode"), Path(home, ".local", "share", "opencode")
+                config.mkdir(parents=True)
+                data.mkdir(parents=True)
+                for name, text in files.items():
+                    if name != "stored":
+                        (config / name).write_text(text)
+                if "stored" in files:
+                    with contextlib.closing(sqlite3.connect(data / "opencode.db")) as store:
+                        store.execute("CREATE TABLE kv (key text PRIMARY KEY, value text NOT NULL)")
+                        if files["stored"] is not None:
+                            store.execute("INSERT INTO kv VALUES ('websearch:provider', ?)", (files["stored"],))
+                        store.commit()
+                if expected is None:
+                    with self.assertRaisesRegex(HELPER.Denied, "web search provider"):
+                        HELPER.opencode_web_search()
+                else:
+                    self.assertEqual(HELPER.opencode_web_search(), expected)
 
     def test_opencode_requires_a_version_that_supports_archived_sessions(self):
         old = b"opencode v2.2.5\n"
@@ -637,6 +679,7 @@ class HelperTests(unittest.TestCase):
                     tampered.append(json.dumps(reordered).encode())
             for agents in tampered:
                 with self.subTest(web_search=web_search, agents=agents), \
+                     mock.patch.object(HELPER, "opencode_web_search", return_value={"provider": "exa"}), \
                      mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
                      mock.patch.object(HELPER, "run_bounded",
                                        side_effect=lambda argv, *a, **k: opencode_preflight(
