@@ -666,7 +666,7 @@ class HelperTests(unittest.TestCase):
                              {**answer, "artifacts": []})
         broken = '{"kind": "answer", "text": "One\n\nTwo", "commands": []}'
         self.assertEqual(HELPER.ai_result(broken.encode(), "opencode")["text"], "One\n\nTwo")
-        self.assertEqual(HELPER.ai_partial_text(broken[:-20]), "One\n\nTwo")
+        self.assertEqual(HELPER.ai_partial_text(broken.partition('", "commands"')[0]), "One\n\nTwo")
         with self.assertRaises(HELPER.Denied):
             HELPER.ai_result(broken.encode(), "codex")
 
