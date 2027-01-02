@@ -259,6 +259,7 @@ Item {
         // use QIcon, which isn't safe off the main thread (omacom/omarchy#16176).
         // Bounded file thumbnails stay asynchronous.
         asynchronous: !String(source).startsWith("image://")
+        retainWhileLoading: true
         cache: !String(source).startsWith("data:")
         sourceSize.width: Math.round(pane.width * Screen.devicePixelRatio)
         sourceSize.height: Math.round(Style.space(220) * Screen.devicePixelRatio)

@@ -2541,7 +2541,9 @@ Item {
     root.updatePreview()
   }
 
-  onPreviewShownChanged: root.schedulePreview()
+  // Not scheduled: on open the pane gets its space right before the first frame,
+  // and a queued update would leave that frame empty.
+  onPreviewShownChanged: root.updatePreview()
 
   function stopCurrencyProcess() {
     var proc = root.currencyProcess
@@ -3570,6 +3572,8 @@ Item {
               // Theme icons load on the GUI thread: Quickshell's image:// providers
               // use QIcon, which isn't safe off the main thread (omacom/omarchy#16176).
               asynchronous: !String(source).startsWith("image://")
+              // Each open maps a new surface, and its scale makes Qt reload the icon.
+              retainWhileLoading: true
               anchors.left: rowSurface.left
               anchors.leftMargin: root.rowInset
               anchors.verticalCenter: rowSurface.verticalCenter
