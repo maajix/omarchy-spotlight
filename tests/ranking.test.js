@@ -111,7 +111,7 @@ function searchWithBang(query, appTitle) {
   const root = {
     opened: true, query, settings: { maxApps: 3, maxResults: 8 }, usage: Frecency.emptyStore(),
     maxAppCandidates: 512, maxAppRows: 12, maxGlobalResults: 50, maxTitleChars: 512, maxSubtitleChars: 512,
-    maxHelperPayloadChars: 524288,
+    maxHelperPayloadChars: 524288, maxPackageRows: 6, menuReply: "",
     pluginCommands: Commands.fromPlugins([{ id: "omarchy.disk-speedtest", name: "Disk Speed Test" }]),
     suggestionRows: query === "g test" ? [query] : [], schedulePreview() {},
     appEntries: q => Apps.sortedEntries(entries, q), appName: Apps.entryName,
@@ -121,18 +121,18 @@ function searchWithBang(query, appTitle) {
   for (const name of ["intentRows", "reminderListRows", "windowRows", "fileResultRows", "clipboardResultRows"])
     root[name] = () => []
   const context = vm.createContext({
-    root, Apps, Commands, Frecency, Fuzzy, Query, Ranking, Web,
+    root, Apps, Commands, Menu: require("../lib/Menu.js"), Frecency, Fuzzy, Query, Ranking, Web,
     Util: { clamp: (value, min, max) => Math.max(min, Math.min(max, value)) },
     displayModel: { clear() {}, append() {} }, pointerGate: { reset() {} }, Qt: { callLater() {} }
   })
-  for (const name of ["row", "helperReply", "loadMenuCommands", "appRows", "commandRows", "bangRows", "webFallbackRows",
+  for (const name of ["row", "helperReply", "loadMenuCommands", "appRows", "commandMatch", "commandRows", "bangRows", "webFallbackRows",
     "viewCompletionRows", "suggestionResultRows", "globallyRank", "resultSection", "firstSelectableIndex",
-    "rebuild", "targetIndex", "activateSelection"]) {
+    "rebuild", "indexOfKey", "targetIndex", "activateSelection"]) {
     vm.runInContext(qml.match(new RegExp("  function " + name + "\\([^]*?\n  \\}"))[0], context)
     root[name] = context[name]
   }
-  root.loadMenuCommands(JSON.stringify({ ok: true, commands: [
-    { key: "menu:install.development.docker-dbs", title: "Docker DB", confirm: true,
+  root.loadMenuCommands(JSON.stringify({ ok: true, items: [
+    { id: "install.development.docker-dbs", parent: "install.development", title: "Docker DB",
       argv: ["omarchy-launch-floating-terminal-with-presentation", "omarchy-install-docker-dbs"] }
   ] }))
   root.activateSelection(false)
@@ -173,6 +173,39 @@ test("Docker DB dispatches only after a second Enter", () => {
   assert.deepEqual(commands, [[
     "omarchy-launch-floating-terminal-with-presentation", "omarchy-install-docker-dbs"
   ]])
+})
+
+test("the second Enter only ever runs the row the first one armed", () => {
+  const { root, context } = searchWithBang("docker db")
+  const commands = []
+  root.bumpUsage = () => {}
+  root.dismiss = () => {}
+  root.openUrl = url => commands.push(url)
+  context.Util.execArgv = argv => commands.push(Array.from(argv))
+  vm.runInContext(qml.match(/  function activate\([^]*?\n  \}/)[0], context)
+  root.activate = context.activate
+
+  root.activateSelection(false)
+  const armed = root.armedKey
+  const late = { key: "app:late", kind: "url", title: "Docker DB", resultType: "app", payload: { url: "late" } }
+  root.appRows = () => [root.row(late)]
+  root.rebuild()
+  assert.equal(root.rows[0].key, late.key)
+  assert.equal(root.rows[root.targetIndex()].key, armed)
+
+  root.menuCommands = []
+  root.rebuild()
+  assert.equal(root.rows[root.targetIndex()].key, late.key)
+  root.activateSelection(false)
+  assert.deepEqual(commands, [])
+  assert.equal(root.armedKey, "")
+  root.activateSelection(false)
+  assert.deepEqual(commands, ["late"])
+})
+
+test("a double-click is one click for a result row", () => {
+  // Without a handler Qt reports the second press as another click.
+  assert.match(qml, /onDoubleClicked: \{\}\s+onClicked: function\(mouse\) \{\s+if \(!resultRow\.selectable\) return/)
 })
 
 test("a bang takes Enter over loose matches and search suggestions", () => {

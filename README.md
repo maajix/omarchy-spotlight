@@ -40,6 +40,7 @@ omarchy-shell shell toggle io.github.maajix.spotlight '{}'
 | `12*7+3` or `100 USD to EUR` | Calculate or convert currencies |
 | `remind me in 20m to check the oven` | Create a reminder |
 | `ports:` or `ssh:` | Browse a system view |
+| `menu:` | Browse the Omarchy menu: Install, Remove, Setup, Update, System and the rest |
 | `gh quickshell` | Search GitHub |
 | `action: change theme` | Find Omarchy's theme picker. Search for **Change Background** or **Change Font** to open those pickers. |
 | A Spotify Jam invite link | Choose **Open Spotify Jam** to join in the desktop app. [Supported links](https://maajix.github.io/omarchy-spotlight/docs/?p=web-search#spotify-jam) |
@@ -52,6 +53,20 @@ A preview pane beside the list shows more about the selected result, such as oth
 Automatic photo previews show bounded JPEG thumbnails of local PNG/JPEG files when ImageMagick (`magick`) is present. Other image formats still open normally with **Enter**, but are not decoded by the preview pane.
 
 After moving to a folder result with **↑ / ↓**, press **→** to move the selection into its right-hand preview. The search results on the left stay in place. Use **↑ / ↓** to select entries and **←** to return one folder level, or back to the left-hand results. **Enter** opens the selected entry externally; **Tab** completes a folder name. Typing starts a new search, and **Esc** returns from browsing to the original search. The current folder path appears above the right-hand entries; listings are limited to 1,000 entries.
+
+## The Omarchy menu
+
+Everything in the Omarchy menu, including your own entries in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, turns up in ordinary search. Type `menu:` to browse it instead. **Enter** or **→** opens a submenu, and **←** or **Backspace** goes back up. Typing searches everything below the current submenu; from the top that includes your apps. A place in the menu is part of the query, so `menu:install/browser/` goes straight there.
+
+Actions that install, remove or reset something, switch the update channel or end the session ask for a second **Enter**. Entries that open their own picker, such as **Install › Package**, do not. Lists Omarchy builds on the spot (fonts, languages, kernels and snapshots) open in the Omarchy menu itself, as do the few actions that need a shell, such as **Suspend**.
+
+To put Spotlight on the Omarchy menu's shortcut, add this to `~/.config/hypr/bindings.lua`. Spotlight never changes that binding itself.
+
+```lua
+o.rebind("SUPER + SPACE", "Omarchy menu", [[omarchy-shell shell toggle io.github.maajix.spotlight '{"query":"menu:"}']])
+```
+
+Opened this way, **Esc** clears a search and then closes Spotlight. Any other place works too: `{"query":"menu:system/"}` opens the power menu.
 
 ## Ask AI
 

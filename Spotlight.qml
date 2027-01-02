@@ -16,6 +16,7 @@ import "lib/Web.js" as Web
 import "lib/Fuzzy.js" as Fuzzy
 import "lib/Frecency.js" as Frecency
 import "lib/Commands.js" as Commands
+import "lib/Menu.js" as Menu
 import "lib/Apps.js" as Apps
 import "lib/FileRank.js" as FileRank
 import "lib/Query.js" as Query
@@ -305,9 +306,15 @@ Item {
   // read only when the DesktopEntries fallback builds the list.
   property var appHides: Apps.hiddenMap([])
 
-  // Shaped exactly like Commands.js's own entries, so commandRows() merges the
-  // root-menu tree without needing to know it came from a different source.
+  // The visible Omarchy menu as the helper last read it. `menu:` browses the
+  // items; menuCommands is the same tree for ordinary search.
+  property var menuItems: []
   property var menuCommands: []
+  property var curatedCommands: Commands.commands()
+  property string menuReply: ""
+  property bool menuFailed: false
+  // Opened on the menu by a shortcut, where Esc closes as in the real one.
+  property bool openedInMenu: false
 
   property var pluginCommands: []
 
@@ -328,6 +335,9 @@ Item {
   // 50 after ranking.
   readonly property int maxFileRows: 50
   readonly property int maxUnifiedFileRows: 4
+  // Install and Remove name most apps there are. In a mixed list they must
+  // leave room for files, windows and the web; `menu:` shows all of them.
+  readonly property int maxPackageRows: 6
   // Must match bin/spotlight-helper's file-search limits: the helper first
   // truncates the pattern to 256 characters, then AND-filters on its first
   // 8 terms. FileRank must score that same bounded pattern; otherwise text
@@ -482,6 +492,7 @@ Item {
     root.refreshPluginCommands()
     // A re-summon reloads the view instead of reusing the last list.
     root.resetView("")
+    root.openedInMenu = !resumeAi && Query.parse(initial).filter === "menu"
     input.text = resumeAi ? root.aiQuery : initial
     input.cursorPosition = input.text.length
     root.selectedIndex = 0
@@ -506,6 +517,7 @@ Item {
     root.refreshSettings()
     root.refreshReminders()
     root.refreshToggleStates()
+    root.refreshMenuCommands()
     root.syncView(Query.parse(root.query).filter)
     root.updateCurrency()
     root.rebuild()
@@ -595,50 +607,31 @@ Item {
     root.appHides = Apps.hiddenMap(reply ? reply.hides : null)
   }
 
-  // Read once, when the host injects its shell: the tree is either packaged
-  // (an Omarchy update restarts the shell anyway) or the user's own
-  // extension file, which changes rarely enough that re-reading on every
-  // open - the way settings does - would be evaluating dozens of `when`
-  // conditions for no reason most of the time.
+  // Read when the host injects its shell and again on every open, because
+  // what is installed or switched on decides which rows there are. Opening
+  // never waits for it: the last answer stays up until the new one lands.
   function refreshMenuCommands() {
-    if (!root.shell) return
-    menuCommandsProc.running = false
-    menuCommandsProc.command = root.helperArgv(["read-menu-commands", "confirm-install"])
+    if (!root.shell || menuCommandsProc.running) return
+    menuCommandsProc.command = root.helperArgv(["read-menu"])
     menuCommandsProc.running = true
   }
 
   function loadMenuCommands(raw) {
+    if (raw && raw === root.menuReply) return
     var reply = root.helperReply(raw)
-    var list = (reply && Array.isArray(reply.commands)) ? reply.commands : []
-    // The menu tree carries actions the catalogue already curates, only under
-    // the menu's own wording, so the merged list showed both. The catalogue
-    // copy wins: it is the one with the hand-written subtitle, the keywords
-    // and, for a toggle, the state the switch reads.
-    var known = {}
-    var catalogue = Commands.commands()
-    for (var k = 0; k < catalogue.length; k++) {
-      var id = Commands.argvId(catalogue[k].argv)
-      if (id) known[id] = true
+    root.menuFailed = !reply || !Array.isArray(reply.items) || !reply.items.length
+    if (!root.menuFailed) {
+      var known = {}
+      var catalogue = Commands.commands()
+      for (var k = 0; k < catalogue.length; k++) {
+        var id = Commands.argvId(catalogue[k].argv)
+        if (id) known[id] = catalogue[k].key
+      }
+      root.menuReply = raw
+      root.menuItems = reply.items
+      root.menuCommands = Menu.commands(reply.items, known, Commands.argvId)
+      root.curatedCommands = Menu.curated(catalogue, reply.items, known, Commands.argvId)
     }
-    var out = []
-    for (var i = 0; i < list.length; i++) {
-      var c = list[i]
-      if (!c || !Array.isArray(c.argv) || c.argv.length === 0) continue
-      var argv = []
-      for (var j = 0; j < c.argv.length; j++) argv.push(String(c.argv[j]))
-      if (known[Commands.argvId(argv)]) continue
-      out.push({
-        key: String(c.key || ""),
-        title: String(c.title || "").slice(0, root.maxTitleChars),
-        subtitle: String(c.subtitle || "").slice(0, root.maxSubtitleChars),
-        icon: String(c.icon || "󰣇"),
-        kind: "shell",
-        argv: argv,
-        confirm: c.confirm === true,
-        keywords: String(c.keywords || "")
-      })
-    }
-    root.menuCommands = out
     if (root.opened) root.rebuild()
   }
 
@@ -1094,11 +1087,14 @@ Item {
       section: String(spec.section || "").slice(0, root.maxTitleChars),
       accessory: String(spec.accessory || "").slice(0, 128),
       icon: String(spec.icon || "").slice(0, 128),
+      iconFont: String(spec.iconFont || "").slice(0, 64),
       image: String(spec.image || "").slice(0, 2048),
       mono: spec.mono === true,
-      primaryLabel: spec.primaryLabel || "Open",
+      primaryLabel: spec.primaryLabel || (spec.kind === "noop" ? "" : "Open"),
       secondaryLabel: spec.secondaryLabel || "",
-      confirm: spec.confirm === true,
+      confirm: spec.confirm === true
+        || ((spec.kind === "shell" || spec.kind === "menu-route")
+          && Commands.needsConfirm(String(spec.key || ""), spec.payload ? spec.payload.argv || spec.payload.action : null)),
       keywords: String(spec.keywords || "").slice(0, 2048),
       matchText: String(spec.matchText || ""),
       resultType: String(spec.resultType || "intent"),
@@ -1382,32 +1378,42 @@ Item {
     return out
   }
 
+  // A package whose name only contains the query ("exit" in Perplexity) stays
+  // behind a command that has it as a keyword.
+  function commandMatch(c, q) {
+    var matched = Fuzzy.match(c, q)
+    if (c.packages && matched.tier === "substring") return Fuzzy.MATCH_METADATA - 1
+    return Math.max(matched.score, c.alias ? Fuzzy.score({ title: c.alias }, q) : 0)
+  }
+
   function commandRows(q, actionsOnly, learnedOnly) {
-    var catalogue = Commands.commands().concat(Commands.quicklinks()).concat(root.menuCommands).concat(root.pluginCommands)
+    var catalogue = root.curatedCommands.concat(Commands.quicklinks()).concat(root.menuCommands).concat(root.pluginCommands)
     if (actionsOnly) catalogue = catalogue.filter(function(c) { return c.kind !== "url" })
     if (learnedOnly) catalogue = catalogue.filter(function(c) {
-      return c.kind !== "url" && Frecency.hasItem(root.usage, "action:" + c.key)
+      return c.kind !== "url" && c.kind !== "noop" && Frecency.hasItem(root.usage, "action:" + c.key)
     })
     var ranked = Fuzzy.rank(catalogue, q, root.maxAppCandidates)
 
     var out = []
+    var packages = 0
     for (var j = 0; j < ranked.length && j < root.maxAppCandidates; j++) {
       var c = ranked[j]
+      if (c.packages && !actionsOnly && ++packages > root.maxPackageRows) continue
       var isWeb = c.kind === "url"
       var isPlugin = c.kind === "summon" && c.key.indexOf("plugin:") === 0
       out.push(root.row({
         key: "cmd:" + c.key,
         kind: c.kind,
         title: c.title, subtitle: c.subtitle,
-        accessory: isWeb ? "Web" : (isPlugin ? "Plugin" : "Action"),
-        icon: c.icon,
-        primaryLabel: isWeb ? "Open in browser" : (isPlugin ? "Open" : "Run"),
+        accessory: c.label || (isWeb ? "Web" : (isPlugin ? "Plugin" : "Action")),
+        icon: c.icon, iconFont: c.iconFont,
+        primaryLabel: c.primaryLabel || (isWeb ? "Open in browser" : (isPlugin ? "Open" : "Run")),
         secondaryLabel: c.secondaryLabel,
-        confirm: c.confirm === true,
+        textMatch: root.commandMatch(c, q), tieRank: c.tieRank || 0,
         keywords: c.keywords,
         resultType: isWeb ? "web" : "action",
         stableId: isWeb ? "" : "action:" + c.key,
-        payload: {
+        payload: c.payload || {
           argv: c.argv || [], id: c.id || "", url: c.url || "",
           stateId: c.state || ""
         }
@@ -1455,6 +1461,62 @@ Item {
     var out = []
     for (var i = 0; i < specs.length; i++) out.push(root.row(specs[i]))
     return out
+  }
+
+  // Apps are part of the real menu's search too, so whoever puts `menu:` on
+  // its shortcut still launches them from there; an app wins an equal match.
+  function menuRows(text) {
+    var at = Menu.locate(root.menuItems, text)
+    var section = Menu.heading(at)
+    var out = (at.item ? at.item.apps : at.text) ? root.appRows(at.text) : []
+    out = out.concat(Menu.rows(root.menuItems, at))
+    if (at.text) out = Fuzzy.rank(out, at.text, root.maxViewEntries)
+    out = out.map(function(r) { return r.label ? root.row(Object.assign({ accessory: r.label }, r)) : r })
+    if (!root.menuItems.length) {
+      out.push(root.row({ key: "menu.status", kind: "noop", icon: "󰣇", primaryLabel: "",
+        title: root.menuFailed ? "The Omarchy menu could not be read" : "Loading the Omarchy menu…" }))
+      if (root.menuFailed) out.push(root.row({ key: "menu.real", kind: "summon", icon: "󰣇",
+        title: "Open the Omarchy menu itself", payload: { id: "omarchy.menu" } }))
+    } else if (!out.length) {
+      out.push(root.row({ key: "menu.none", kind: "noop", icon: "󰣇", primaryLabel: "",
+        title: "No matching menu entries" }))
+    }
+    for (var j = 0; j < out.length; j++) out[j].section = section
+    return out
+  }
+
+  function leaveMenu() {
+    var back = Menu.back(root.menuItems, Query.parse(root.query).text)
+    if (!back) return false
+    input.text = back.query
+    var index = root.indexOfKey(back.key)
+    if (index >= 0) {
+      root.selectedIndex = index
+      root.pinnedKey = back.key
+    }
+    return true
+  }
+
+  // The keys the real menu moves with. While a search is being typed the
+  // arrows and Backspace stay with the text until the cursor is in the list.
+  function menuKey(event) {
+    var parsed = Query.parse(root.query)
+    if (parsed.filter !== "menu" || event.modifiers !== Qt.NoModifier
+        || input.selectedText.length > 0 || input.cursorPosition < input.text.length) return false
+    var typed = Menu.locate(root.menuItems, parsed.text).text
+    if (event.key === Qt.Key_Escape) {
+      if (typed) return root.leaveMenu()
+      if (!root.openedInMenu) return false
+      root.dismiss()
+      return true
+    }
+    if (event.key === Qt.Key_Backspace) return !typed && root.leaveMenu()
+    if (typed && !root.navigatingResults) return false
+    if (event.key === Qt.Key_Left) return root.leaveMenu()
+    var r = root.rows[root.targetIndex()]
+    if (event.key !== Qt.Key_Right || !r || r.kind !== "view") return false
+    root.completeView(r)
+    return true
   }
 
   function clipboardSearchTarget(q) {
@@ -1722,6 +1784,8 @@ Item {
       }))
     } else if (view) {
       push(root.viewResultRows(parsed.filter, parsed.text))
+    } else if (parsed.filter === "menu") {
+      push(root.menuRows(parsed.text))
     } else if (parsed.filter === "window") {
       // Like a view: `w:` lists every window and typing narrows it down.
       push(root.windowRows(parsed.text))
@@ -1761,8 +1825,9 @@ Item {
       push(root.webFallbackRows(q))
     }
 
-    // A view's rows arrive ranked and bounded by lib/Views.js.
-    if (!view) next = root.globallyRank(next, parsed.text)
+    // A view's rows arrive ranked and bounded by lib/Views.js, the menu's in
+    // the order of the tree.
+    if (!view && parsed.filter !== "menu") next = root.globallyRank(next, parsed.text)
     root.rows = next
 
     displayModel.clear()
@@ -1774,6 +1839,7 @@ Item {
         rowSubtitle: r.subtitle,
         rowAccessory: r.accessory,
         rowIcon: r.icon,
+        rowIconFont: r.iconFont,
         rowImage: r.image,
         rowMono: r.mono,
         rowSection: root.resultSection(r),
@@ -1982,7 +2048,14 @@ Item {
   }
 
   function activateSelection(secondary) {
-    root.activate(root.targetIndex(), secondary)
+    var index = root.targetIndex()
+    // The armed row can leave the list between the two presses. The second one
+    // was meant for it, not for whatever took its place.
+    if (root.armedKey && (!root.rows[index] || root.rows[index].key !== root.armedKey)) {
+      root.armedKey = ""
+      return
+    }
+    root.activate(index, secondary)
   }
 
   // The switch moves immediately and the probe confirms it after the detached
@@ -2013,6 +2086,9 @@ Item {
     // action, so Shift+Enter has to confirm as well.
     if (r.confirm && root.armedKey !== r.key) {
       root.armedKey = r.key
+      // Pinned, so a rebuild cannot slide another row under the second press.
+      root.selectedIndex = index
+      root.pinnedKey = r.key
       return
     }
     root.armedKey = ""
@@ -2058,6 +2134,13 @@ Item {
     case "appearance-menu":
       root.dismiss()
       Util.execArgv(root.helperArgv(["open-appearance-menu", r.payload.id]))
+      break
+
+    case "menu-route":
+      root.dismiss()
+      pluginSummonProc.running = false
+      pluginSummonProc.command = root.helperArgv(["open-menu-route", r.payload.id])
+      pluginSummonProc.running = true
       break
 
     case "spotifyjam":
@@ -2895,7 +2978,7 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         if (!root.helperReply(text))
-          Util.execArgv(["notify-send", "Spotlight could not open plugin",
+          Util.execArgv(["notify-send", "Spotlight could not open that",
             root.helperError(text) || "The shell did not confirm the launch."])
       }
     }
@@ -3266,6 +3349,15 @@ Item {
           Keys.onPressed: function(event) {
             typingGuard.restart()
             if (searchPaste.handleKey(event)) return
+            // Holding Enter must not confirm the row it has just armed.
+            if (event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+              event.accepted = true
+              return
+            }
+            if (root.menuKey(event)) {
+              event.accepted = true
+              return
+            }
             if (root.aiActive) {
               if (event.key === Qt.Key_Escape) {
                 root.dismiss()
@@ -3441,6 +3533,7 @@ Item {
             required property string rowSubtitle
             required property string rowAccessory
             required property string rowIcon
+            required property string rowIconFont
             required property string rowImage
             required property bool rowMono
             required property string rowState
@@ -3493,7 +3586,7 @@ Item {
               textFormat: Text.PlainText
               color: resultRow.hasCursor ? root.selectedText : root.foreground
               opacity: resultRow.hasCursor ? 1 : 0.75
-              font.family: root.fontFamily
+              font.family: resultRow.rowIconFont || root.fontFamily
               font.pixelSize: Style.font.iconLarge
               width: Style.space(20)
               horizontalAlignment: Text.AlignHCenter
@@ -3576,6 +3669,9 @@ Item {
               onPositionChanged: function(mouse) {
                 root.selectFromPointer(resultRow.index, resultRow, mouse)
               }
+              // Handled, so the second half of a double-click is not another
+              // click and cannot confirm the row the first one armed.
+              onDoubleClicked: {}
               onClicked: function(mouse) {
                 if (!resultRow.selectable) return
                 root.cursorActive = true
