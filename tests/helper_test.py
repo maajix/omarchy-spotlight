@@ -34,7 +34,16 @@ HELPER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HELPER)
 
 
+# The real one reads the OpenCode settings of whoever runs the tests.
+OPENCODE_WEB_SEARCH = HELPER.opencode_web_search
+
+
 class HelperTests(unittest.TestCase):
+    def setUp(self):
+        chosen = mock.patch.object(HELPER, "opencode_web_search", return_value={"provider": "exa"})
+        chosen.start()
+        self.addCleanup(chosen.stop)
+
     def test_answer_text_rejects_hidden_controls_but_keeps_code_whitespace(self):
         text = "Example\n```bash\necho ok\n\tprintf 'hello'\n```"
         payload = {"kind": "answer", "text": text, "commands": []}
@@ -562,8 +571,7 @@ class HelperTests(unittest.TestCase):
                 "type": "text", "id": "part-1", "text": json.dumps(result)}}).encode())
             return b"", False, 0
         for web_search in (False, True):
-            with mock.patch.object(HELPER, "opencode_web_search", return_value={"provider": "exa"}), \
-                 mock.patch.dict(os.environ, {
+            with mock.patch.dict(os.environ, {
                     "PWD": "/untrusted/project", "OPENCODE_CONFIG": "/untrusted/config",
                     "OPENCODE_CONFIG_DIR": "/untrusted/config", "OPENCODE_CONFIG_CONTENT": "{}",
                     "OPENCODE_DB": "/untrusted/database", "OPENCODE_API_KEY": "test-key",
@@ -613,9 +621,9 @@ class HelperTests(unittest.TestCase):
                         store.commit()
                 if expected is None:
                     with self.assertRaisesRegex(HELPER.Denied, "web search provider"):
-                        HELPER.opencode_web_search()
+                        OPENCODE_WEB_SEARCH()
                 else:
-                    self.assertEqual(HELPER.opencode_web_search(), expected)
+                    self.assertEqual(OPENCODE_WEB_SEARCH(), expected)
 
     def test_opencode_requires_a_version_that_supports_archived_sessions(self):
         old = b"opencode v2.2.5\n"
@@ -679,7 +687,6 @@ class HelperTests(unittest.TestCase):
                     tampered.append(json.dumps(reordered).encode())
             for agents in tampered:
                 with self.subTest(web_search=web_search, agents=agents), \
-                     mock.patch.object(HELPER, "opencode_web_search", return_value={"provider": "exa"}), \
                      mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
                      mock.patch.object(HELPER, "run_bounded",
                                        side_effect=lambda argv, *a, **k: opencode_preflight(
