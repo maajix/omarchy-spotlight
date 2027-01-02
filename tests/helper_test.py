@@ -2652,18 +2652,13 @@ class MenuCommandsTests(unittest.TestCase):
                 self.assertEqual(reply, {"ok": False, "error": error})
                 call.assert_not_called()
 
-    def _fixture_menu_commands(self, user_raw=b"{}", default_raw=None, menu_args=()):
-        original_default = HELPER._menu_read_default
-        original_user = HELPER._menu_read_user
-        if default_raw is None:
-            default_raw = json.dumps({"items": self.MENU_FIXTURE}).encode()
-        HELPER._menu_read_default = lambda: default_raw
-        HELPER._menu_read_user = lambda: user_raw
-        try:
-            return run(HELPER.main, ["read-menu-commands", *menu_args])["commands"]
-        finally:
-            HELPER._menu_read_default = original_default
-            HELPER._menu_read_user = original_user
+    def _menu(self, user=None, default=None, user_raw=None):
+        default_raw = json.dumps({"items": self.MENU_FIXTURE if default is None else default}).encode()
+        user_raw = json.dumps(user or {}).encode() if user_raw is None else user_raw
+        with mock.patch.object(HELPER, "_menu_read_default", lambda: default_raw), \
+                mock.patch.object(HELPER, "_menu_read_user", lambda: user_raw), \
+                mock.patch.object(HELPER, "_MENU_PROBED", {}):
+            return {row["id"]: row for row in run(HELPER.main, ["read-menu"])["items"]}
 
     def test_action_resolves_to_argv_for_plain_commands(self):
         self.assertEqual(
@@ -2933,12 +2928,75 @@ class MenuCommandsTests(unittest.TestCase):
             self.assertFalse(HELPER._menu_when_allows('[[ -d "%s missing" ]]' % spaced))
 
     def test_when_unrecognised_condition_shows_rather_than_hides(self):
-        # A false negative (a row silently disappears) is worse in a
-        # launcher than a false positive (one dead row for hardware the
-        # user does not have), so anything this cannot answer defaults to
-        # visible.
-        self.assertTrue(HELPER._menu_when_allows("omarchy-hw-dell-xps-haptic-touchpad"))
-        self.assertTrue(HELPER._menu_when_allows("[[ $(findmnt -no FSTYPE /) == btrfs ]]"))
+        # A false negative (a row silently disappears) is worse in a launcher
+        # than a false positive, so anything this cannot answer stays visible,
+        # and nothing outside the list of probes is ever started.
+        with mock.patch.object(HELPER, "run_bounded") as call:
+            for condition in (
+                "(( $(omarchy-kernel list | wc -l) > 1 ))",
+                "find -H /tmp -name .git | grep -q .",
+                "grep -qE 'x' $HOME/*.desktop",
+                "touch /tmp/evil",
+                "omarchy-bar position top",
+                "omarchy-default-browser firefox",
+                "[[ $(rm -rf /tmp/x) == y ]]",
+                "[[ $(omarchy-bar position; id) == top ]]",
+                "omarchy-hw-x86 --set",
+                "omarchy-hw-mt7925-bluetooth-shutdown",
+                "omarchy-hw-recover-internal-monitor",
+                "omarchy-hw-wait-camera-access",
+                "omarchy-hw-from-a-later-omarchy",
+                "grep -q -f /etc/passwd",
+                "[[ a == b && c == d || e == f ]]",
+                "[[ -d / && -d /nope || -d / ]]",
+                "x" * 3000,
+            ):
+                self.assertIsNone(HELPER._menu_holds(condition), condition)
+                self.assertTrue(HELPER._menu_when_allows(condition), condition)
+            call.assert_not_called()
+
+    def test_conditions_follow_bash_order_and_ask_each_probe_once(self):
+        answers = {"omarchy-hw-x86": (b"", False, 0), "omarchy-region-cn": (b"", False, 1),
+                   "omarchy-bar position": (b"top\n", False, 0), "omarchy-region": (b"", True, None),
+                   "omarchy-toggle-nightlight --status": (b'{"enabled":true}\n', False, 0),
+                   "grep -q needle /etc/hay": (b"", False, 0)}
+        asked = []
+
+        def probe(argv, *_, **__):
+            asked.append(" ".join(argv))
+            return answers[asked[-1]]
+        with mock.patch.object(HELPER, "run_bounded", side_effect=probe), \
+                mock.patch.object(HELPER, "_MENU_PROBED", {}), \
+                mock.patch.object(HELPER, "_INSTALLED_PACKAGES", frozenset({"a", "b"})):
+            for condition, expected in (
+                ("omarchy-hw-x86 && ! omarchy-region-cn", True),
+                ("omarchy-region-cn && omarchy-snapshot list", False),
+                ("omarchy-hw-x86 || omarchy-snapshot list", True),
+                ("omarchy-region-cn || omarchy-hw-x86 && omarchy-region-cn", False),
+                ("omarchy-pkg-present a b && { ! omarchy-hw-x86 || omarchy-pkg-present c; }", False),
+                ("omarchy-pkg-present a >/dev/null 2>/dev/null", True),
+                ("omarchy-pkg-present", False),
+                ('[[ $(omarchy-bar position) != "left" && $(omarchy-bar position) != "right" ]]', True),
+                ('[[ "$(omarchy-bar position)" == "left" ]] || omarchy-region-cn', False),
+                ("[[ -n $(omarchy-bar position) ]]", True),
+                ("[[ -z $(omarchy-bar position) ]]", False),
+                ("[[ $(omarchy-toggle-nightlight --status) == *'\"enabled\":true'* ]]", True),
+                ("grep -q 'needle' /etc/hay", True),
+                # An answer cut short is unknown, which a decisive side still settles.
+                ("omarchy-region", None),
+                ("omarchy-region && omarchy-region-cn", False),
+                ("omarchy-region && omarchy-hw-x86", None),
+                ("omarchy-region || omarchy-hw-x86", True),
+            ):
+                self.assertIs(HELPER._menu_holds(condition), expected, condition)
+        self.assertEqual(sorted(asked), sorted(answers))
+
+    def test_probes_stop_at_their_shared_deadline(self):
+        with mock.patch.object(HELPER, "MENU_CONDITIONS_DEADLINE", -1), \
+                mock.patch.object(HELPER, "_MENU_PROBED", {}), \
+                mock.patch.object(HELPER, "run_bounded") as call:
+            self.assertIsNone(HELPER._menu_holds("omarchy-hw-x86"))
+            call.assert_not_called()
 
     def test_merge_overrides_fields_not_whole_entries(self):
         default_items = {"personal": {"label": "Personal", "icon": "A", "action": "omarchy-x"}}
@@ -2964,6 +3022,20 @@ class MenuCommandsTests(unittest.TestCase):
         self.assertEqual(merged["custom"]["action"], "")
         self.assertEqual(merged["custom"]["target"], "style")
 
+    def test_submenus_that_link_back_to_each_other_finish(self):
+        loop = {"x": {"label": "X"}, "y": {"label": "Y"}}
+        for index in range(4):
+            loop["x.%d" % index] = {"label": "To Y", "target": "y"}
+            loop["y.%d" % index] = {"label": "To X", "target": "x"}
+        started = time.monotonic()
+        # Nothing in the loop ever runs anything, so none of it shows.
+        self.assertEqual(self._menu(default=loop), {})
+        loop["y.run"] = {"label": "Run", "action": "omarchy-x"}
+        self.assertEqual(set(self._menu(default=loop)), set(loop))
+        loop["y.run"]["when"] = "[[ -d /nope ]]"
+        self.assertEqual(self._menu(default=loop), {})
+        self.assertLess(time.monotonic() - started, 1)
+
     def test_breadcrumb_walks_labelled_ancestors_and_tolerates_cycles(self):
         merged = {
             "a": {"label": "Top", "parent": "root"},
@@ -2988,109 +3060,112 @@ class MenuCommandsTests(unittest.TestCase):
         crumb = HELPER._menu_breadcrumb("a.b", merged)
         self.assertLessEqual(len(crumb), HELPER.MENU_BREADCRUMB_LABEL_CHARS + 3)
 
-    def test_menu_commands_never_emit_a_non_omarchy_prefixed_command(self):
-        for row in self._fixture_menu_commands():
-            self.assertTrue(row["argv"][0].startswith("omarchy-"), row)
+    def test_every_leaf_is_listed_and_only_omarchy_commands_run_directly(self):
+        rows = self._menu(default={
+            **self.MENU_FIXTURE,
+            "install.package": {"label": "Package", "action": "xdg-terminal-exec --app-id=x omarchy-pkg-install"},
+            "pick": {"label": "Pick", "action": "pkill a || b -a"},
+            "fonts": {"label": "Fonts", "provider": "fonts"},
+            "apps": {"label": "Apps", "provider": "apps", "action": "omarchy-shell omarchy.dock apps"},
+        })
+        self.assertEqual(rows["learn.safe"]["argv"], ["omarchy-safe", "--flag"])
+        self.assertEqual(rows["install.example"]["argv"], ["omarchy-install-example"])
+        for item_id in ("external", "install.package", "pick", "fonts"):
+            self.assertEqual(rows[item_id]["route"], item_id)
+        # The row has no argv, so this is what tells whether it needs confirming.
+        self.assertEqual(rows["pick"]["action"], "pkill a || b -a")
+        self.assertIs(rows["apps"]["apps"], True)
+        self.assertNotIn("root", rows)
+        for row in rows.values():
+            self.assertEqual(sum(key in row for key in ("argv", "route", "menu", "apps")), 1, row)
+            self.assertTrue("argv" not in row or row["argv"][0].startswith("omarchy-"), row)
 
-    def test_menu_commands_exclude_install_remove_and_system_subtrees(self):
-        for row in self._fixture_menu_commands():
-            item_id = row["key"].split(":", 1)[1]
-            self.assertFalse(item_id.startswith(("install.", "remove.", "system.")), item_id)
-            self.assertNotIn(item_id, ("install", "remove", "system"))
+    def test_menu_rows_carry_state_titles_and_extensions(self):
+        with mock.patch.object(HELPER, "_INSTALLED_PACKAGES", frozenset({"here"})):
+            rows = self._menu(default={
+                "install": {"label": "Install"},
+                "install.browser": {"label": "Browser", "title": "Install a browser"},
+                "install.browser.here": {"label": "Here", "disabled": "omarchy-pkg-present here", "action": "omarchy-x"},
+                "install.browser.gone": {"label": "Gone", "disabled": "omarchy-pkg-present gone", "action": "omarchy-x"},
+                "install.browser.odd": {"label": "Odd", "disabled": "mystery", "checked": "mystery", "action": "omarchy-x"},
+                "remove": {"label": "Remove"},
+                "remove.gone": {"label": "Gone", "when": "omarchy-pkg-present gone", "action": "omarchy-x"},
+            }, user={
+                "install.browser.gone": {"label": "Mine", "action": "omarchy-y", "iconFont": "omarchy",
+                                         "checked": "omarchy-pkg-present here"},
+                "personal": {"label": "Personal"},
+                "personal.notes": {"label": "Notes", "action": "uwsm-app -- nautilus ~/Documents"},
+                "personal.installs": {"label": "Installs", "target": "install.browser"},
+            })
+        self.assertEqual(rows["install.browser"]["heading"], "Install a browser")
+        self.assertIs(rows["install.browser.here"]["disabled"], True)
+        self.assertNotIn("disabled", rows["install.browser.odd"])
+        self.assertNotIn("checked", rows["install.browser.odd"])
+        mine = rows["install.browser.gone"]
+        self.assertEqual((mine["title"], mine["argv"], mine["iconFont"], mine["checked"]),
+                         ("Mine", ["omarchy-y"], "omarchy", True))
+        # A submenu with nothing left in it goes with its last row.
+        self.assertNotIn("remove.gone", rows)
+        self.assertNotIn("remove", rows)
+        self.assertEqual(rows["personal.notes"]["route"], "personal.notes")
+        self.assertEqual(rows["personal.installs"]["menu"], "install.browser")
 
-    def test_docker_db_is_the_only_install_entry_and_requires_confirmation(self):
-        item_id = "install.development.docker-dbs"
-        fixture = {**self.MENU_FIXTURE, item_id: {
-            "label": "Docker DB",
-            "action": "omarchy-launch-floating-terminal-with-presentation omarchy-install-docker-dbs",
-        }}
-        default_raw = json.dumps({"items": fixture}).encode()
-        legacy_rows = self._fixture_menu_commands(default_raw=default_raw)
-        self.assertFalse(any(row["key"].startswith("menu:install.") for row in legacy_rows))
-        rows = self._fixture_menu_commands(default_raw=default_raw, menu_args=["confirm-install"])
-        installs = [row for row in rows if row["key"].startswith("menu:install.")]
-        self.assertEqual(len(installs), 1)
-        self.assertEqual(installs[0]["key"], "menu:" + item_id)
-        self.assertEqual(installs[0]["title"], "Docker DB")
-        self.assertIs(installs[0]["confirm"], True)
+    def test_a_route_the_omarchy_menu_cannot_resolve_falls_back_to_its_submenu(self):
+        merged = {"a": {"parent": "root"}, "a.B_c": {"parent": "a"}, "Up": {"parent": "root"},
+                  "menu": {"parent": "root"}}
+        self.assertEqual(HELPER._menu_route("a", merged), "a")
+        self.assertEqual(HELPER._menu_route("a.B_c", merged), "a")
+        self.assertEqual(HELPER._menu_route("Up", merged), "root")
+        self.assertEqual(HELPER._menu_route("menu", merged), "root")
 
-        for override in ({"action": "omarchy-install-example"}, {"when": "! omarchy-cmd-present bash"}):
-            with self.subTest(override=override):
-                user_raw = json.dumps({"items": {item_id: override}}).encode()
-                rows = self._fixture_menu_commands(user_raw, default_raw=default_raw, menu_args=["confirm-install"])
-                self.assertFalse(any(row["key"] == "menu:" + item_id for row in rows))
+    def test_open_menu_route_summons_known_entries_only(self):
+        default_raw = json.dumps(self.MENU_FIXTURE).encode()
+        for args, answer, summoned, error in (
+            (["external"], b"ok\n", True, None),
+            (["root"], b"ok\n", True, None),
+            (["external"], b"unknown\n", True, "the Omarchy menu could not be opened"),
+            (["nowhere"], b"ok\n", False, "no such Omarchy menu entry"),
+            (["--help"], b"ok\n", False, "no such Omarchy menu entry"),
+            (["external", "learn"], b"ok\n", False, "no such Omarchy menu entry"),
+            ([], b"ok\n", False, "no such Omarchy menu entry"),
+        ):
+            with self.subTest(args=args, answer=answer), \
+                    mock.patch.object(HELPER, "_menu_read_default", return_value=default_raw), \
+                    mock.patch.object(HELPER, "_menu_read_user", return_value=None), \
+                    mock.patch.object(HELPER, "run_bounded", return_value=(answer, False, 0)) as call:
+                reply = run(HELPER.main, ["open-menu-route", *args])
+                self.assertEqual(reply, {"ok": False, "error": error} if error else {"ok": True, "opened": True})
+                if summoned:
+                    self.assertEqual(call.call_args.args[0], ["omarchy", "menu", "summon", args[0]])
+                else:
+                    call.assert_not_called()
 
-    def test_menu_commands_exclude_ids_that_collide_with_commands_js(self):
-        # Keybindings and Screensaver exist in Commands.js with different
-        # (Screensaver: opposite) behaviour. Checked against emitted titles, not
-        # MENU_SKIP_IDS: a typo'd id would never appear either way.
-        commands_js_titles = {"Keybindings", "Screensaver"}
-        for row in self._fixture_menu_commands():
-            self.assertNotIn(row["title"], commands_js_titles, row)
+    def test_entries_that_collide_with_commands_js_stay_out_of_ordinary_search(self):
+        rows = self._menu()
+        self.assertEqual({row["title"] for row in rows.values() if row.get("unlisted")},
+                         {"Keybindings", "Screensaver"})
 
-    def test_menu_commands_stops_before_exceeding_the_json_budget(self):
+    def test_menu_stops_before_exceeding_the_json_budget(self):
         # Row count and label clamps do not bound the serialized payload. The
         # budget is shrunk so the assertion does not depend on today's field
         # limits.
-        original_default = HELPER._menu_read_default
-        original_user = HELPER._menu_read_user
-        original_budget = HELPER.MENU_JSON_BUDGET_CHARS
-        tree = {}
-        for i in range(60):
-            tree["c%d" % i] = {"label": "Leaf number %d" % i, "action": "omarchy-x"}
-        HELPER._menu_read_default = lambda: json.dumps(tree).encode()
-        HELPER._menu_read_user = lambda: b"{}"
-        HELPER.MENU_JSON_BUDGET_CHARS = 1000
-        try:
-            rows = HELPER._menu_commands()
-            self.assertGreater(len(rows), 0)
-            self.assertLess(len(rows), 60)
-            total = len(json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
-            self.assertLessEqual(total, HELPER.MENU_JSON_BUDGET_CHARS + 200)
-        finally:
-            HELPER._menu_read_default = original_default
-            HELPER._menu_read_user = original_user
-            HELPER.MENU_JSON_BUDGET_CHARS = original_budget
+        tree = {"c%d" % i: {"label": "Leaf number %d" % i, "action": "omarchy-x"} for i in range(60)}
+        with mock.patch.object(HELPER, "MENU_JSON_BUDGET_CHARS", 1000):
+            rows = list(self._menu(default=tree).values())
+        self.assertTrue(0 < len(rows) < 60)
+        self.assertLessEqual(len(json.dumps(rows, ensure_ascii=False, separators=(",", ":"))), 1200)
+        # One entry over the whole budget must not empty the menu.
+        with mock.patch.object(HELPER, "MENU_JSON_BUDGET_CHARS", 1):
+            self.assertEqual(len(self._menu(default=tree)), 1)
 
-    def test_menu_commands_always_emits_at_least_one_row_even_over_budget(self):
-        # A single row larger than the whole budget must still go out - the
-        # budget check only applies once at least one row has been emitted,
-        # so one oversized entry cannot silently empty the entire catalogue.
-        original_default = HELPER._menu_read_default
-        original_user = HELPER._menu_read_user
-        original_budget = HELPER.MENU_JSON_BUDGET_CHARS
-        HELPER._menu_read_default = lambda: json.dumps(
-            {"only": {"label": "Only Item", "action": "omarchy-x"}}
-        ).encode()
-        HELPER._menu_read_user = lambda: b"{}"
-        HELPER.MENU_JSON_BUDGET_CHARS = 1
-        try:
-            rows = HELPER._menu_commands()
-            self.assertEqual(len(rows), 1)
-        finally:
-            HELPER._menu_read_default = original_default
-            HELPER._menu_read_user = original_user
-            HELPER.MENU_JSON_BUDGET_CHARS = original_budget
-
-    def test_menu_commands_row_shape_matches_commands_js(self):
-        rows = self._fixture_menu_commands()
-        self.assertGreater(len(rows), 0)
-        for row in rows[:5]:
-            self.assertEqual(
-                set(row.keys()), {"key", "title", "subtitle", "icon", "argv", "keywords"}
-            )
-            self.assertIsInstance(row["argv"], list)
-            self.assertTrue(row["key"].startswith("menu:"))
-
-    def test_menu_commands_survives_a_missing_or_malformed_user_extension(self):
-        rows = self._fixture_menu_commands(b"{ not json at all")
-        self.assertGreater(len(rows), 0)
+    def test_menu_survives_a_malformed_user_extension(self):
+        self.assertIn("learn.safe", self._menu(user_raw=b"{ not json at all"))
 
     @unittest.skipUnless(
         Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy"), *HELPER.MENU_PARTS, HELPER.MENU_NAME).is_file(),
         "installed Omarchy menu is unavailable",
     )
-    def test_installed_menu_matches_projection_safety_invariants(self):
+    def test_installed_menu_is_complete_and_keeps_its_invariants(self):
         # Optional integration coverage for Omarchy hosts. Read the fixture
         # directly here so filesystem sandbox UID remapping does not turn a
         # parser/projection test into an ownership-policy test; read_file's
@@ -3100,16 +3175,15 @@ class MenuCommandsTests(unittest.TestCase):
             *HELPER.MENU_PARTS,
             HELPER.MENU_NAME,
         )
-        rows = self._fixture_menu_commands(default_raw=menu_path.read_bytes(), menu_args=["confirm-install"])
-        self.assertGreater(len(rows), 0)
-        for row in rows:
-            self.assertTrue(row["argv"][0].startswith("omarchy-"), row)
-            item_id = row["key"].split(":", 1)[1]
-            if item_id == HELPER.DOCKER_DB_MENU_ID:
-                self.assertEqual(row["argv"], HELPER.DOCKER_DB_INSTALL_ARGV)
-                self.assertIs(row["confirm"], True)
-            else:
-                self.assertFalse(item_id.startswith(HELPER.MENU_SKIP_PREFIXES), item_id)
+        default = HELPER._menu_parse_items(menu_path.read_bytes())
+        # Every condition unknown: the whole tree shows, whatever this machine has.
+        with mock.patch.object(HELPER, "_menu_holds", return_value=None):
+            rows = self._menu(default=default)
+        self.assertEqual(set(rows), set(default))
+        for item_id, row in rows.items():
+            self.assertTrue("argv" not in row or row["argv"][0].startswith("omarchy-"), row)
+            if "route" in row:
+                self.assertEqual(row["route"], item_id)
 
 
 @unittest.skipUnless(shutil.which("bash"), "bash not available")
@@ -3339,6 +3413,10 @@ class ToggleStatesTests(unittest.TestCase):
         self.assertEqual(HELPER._menu_title("Nightlight", ["omarchy-toggle-nightlight"]),
                          "Nightlight")
         self.assertEqual(HELPER._menu_title("Anything", []), "Anything")
+        terminal = "omarchy-launch-floating-terminal-with-presentation"
+        self.assertEqual(HELPER._menu_title("Tmux", [terminal, "omarchy-refresh-tmux"]), "Reset Tmux config")
+        self.assertEqual(HELPER._menu_title("Edge", [terminal, "omarchy-channel-set edge"]),
+                         "Switch to Edge channel")
 
     def test_the_handler_survives_a_home_it_cannot_use(self):
         with mock.patch.dict(os.environ, {"HOME": "not-absolute"}):

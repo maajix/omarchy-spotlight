@@ -305,30 +305,29 @@ MENU_PARTS = ("default", "omarchy")
 MENU_NAME = "omarchy-menu.jsonc"
 MENU_USER_PARTS = (".config", "omarchy", "extensions")
 MENU_JSONC_BYTES = 256 * 1024
-MENU_MAX_ITEMS = 400
-MENU_SKIP_PREFIXES = ("install.", "remove.", "system.")
-DOCKER_DB_MENU_ID = "install.development.docker-dbs"
-DOCKER_DB_INSTALL_ARGV = [
-    "omarchy-launch-floating-terminal-with-presentation", "omarchy-install-docker-dbs"
-]
+MENU_MAX_ITEMS = 1000
 # Collisions with lib/Commands.js's curated rows, listed by hand because a
 # title match cannot tell "same command, different label" from "different
-# command, same label"; the list is not complete.
+# command, same label"; the list is not complete. They stay in the menu tree
+# and are only left out of ordinary search.
 #   learn.keybindings duplicates the curated `keys` row.
+#   system.screensaver duplicates the curated `run.saver` row.
 #   trigger.toggle.screensaver turns an active screensaver off; the curated
 #     row with its title starts one.
 #   setup.keybindings edits bindings.lua under the title of `keys`, which
 #     only views keybindings.
 # A typo'd id silently skips nothing, so verify against the emitted titles.
-MENU_SKIP_IDS = ("learn.keybindings", "trigger.toggle.screensaver", "setup.keybindings")
-# Only Omarchy's own wrapped commands, as in Commands.js: a bare `systemctl
-# suspend` (which the tree's system.* entries call) would cost the
-# marketplace listing its automatic Verified status. system.* is skipped
-# anyway; this gate still holds if that changes.
+MENU_SKIP_IDS = ("learn.keybindings", "system.screensaver", "trigger.toggle.screensaver",
+                 "setup.keybindings")
+# Only Omarchy's own wrapped commands run from here, as in Commands.js: a bare
+# `systemctl suspend` (which the tree's system.* entries call) would cost the
+# marketplace listing its automatic Verified status. Every other action is
+# left to the Omarchy menu, by route.
 MENU_ACTION_PREFIX = "omarchy-"
 MENU_ARGV_TOKENS = 12
 MENU_ARGV_CHARS = 512
 MENU_LABEL_CHARS = 200
+MENU_ACTION_CHARS = 2000
 MENU_BREADCRUMB_DEPTH = 6
 # An ancestor label repeats in every descendant's subtitle, so one oversized
 # label (possible through the user's extension file) multiplies past the
@@ -336,9 +335,9 @@ MENU_BREADCRUMB_DEPTH = 6
 MENU_BREADCRUMB_LABEL_CHARS = 60
 MENU_PKG_LIST_DEADLINE = 2.0
 MENU_PKG_LIST_BYTES = 512 * 1024
-# Same reasoning and margin as FILES_JSON_BUDGET_CHARS: one very long
-# ancestor label built a 400-item reply past maxHelperPayloadChars from a
-# 22 KB source file.
+# One very long ancestor label repeats in every descendant's breadcrumb: 400
+# items from a 22 KB source file once built a reply past maxHelperPayloadChars.
+# The shipped tree takes about 80,000 characters.
 MENU_JSON_BUDGET_CHARS = 200000
 # Rejected only outside quotes: quoted, they are literal (a URL query like
 # 'https://x/?a=1&b=2'), and rejecting them there dropped harmless entries.
@@ -357,15 +356,48 @@ MENU_SHELL_KEYWORDS = frozenset({"if", "then", "elif", "fi"})
 MENU_DOLLAR_EXPANSION_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_{(@*#?$!-0123456789"
 )
-MENU_WHEN_PKG_RE = re.compile(r"^(!\s*)?omarchy-pkg-present\s+(\S+)$")
-MENU_WHEN_CMD_RE = re.compile(r"^(!\s*)?omarchy-cmd-present\s+(\S+)$")
-# A shipped entry quotes a path with a space (`[[ -d "$HOME/my dir" ]]`), so
-# quotes delimit the path rather than belong to it. Group 3 is the quote
-# character or None: _menu_when_allows expands $HOME/~ according to it.
-MENU_WHEN_PATH_RE = re.compile(r'^\[\[\s*(!\s*)?-([df])\s+(?:(["\'])(.*?)\3|(\S+))\s*\]\]$')
-# Word boundary, so $HOMEDIR stays an unresolved $ and is rejected instead
-# of becoming a fabricated path.
-MENU_HOME_VAR_RE = re.compile(r"\$HOME\b")
+# Conditions are read, never run as shell. What they may start is this list of
+# read-only commands, spelled out with their arguments because several of them
+# change the setting when given one more (`omarchy-bar position top`).
+MENU_PROBES = frozenset((
+    "findmnt -no FSTYPE /", "flatpak info com.nvidia.geforcenow", "getconf PAGESIZE",
+    "omarchy-apply-bluetooth-privacy --check", "omarchy-bar background",
+    "omarchy-bar get omarchy.clock format", "omarchy-bar get omarchy.clock verticalFormat",
+    "omarchy-bar get omarchy.power showPercentage", "omarchy-bar position",
+    "omarchy-boot-backend", "omarchy-boot-switch --available",
+    "omarchy-capture-screenrecording --status", "omarchy-channel-current",
+    "omarchy-default-browser", "omarchy-default-dictation", "omarchy-default-editor",
+    "omarchy-default-terminal", "omarchy-dns", "omarchy-dock background",
+    "omarchy-dock position", "omarchy-dock visibility", "omarchy-hibernation-available",
+    "omarchy-hyprland-animations-off", "omarchy-hyprland-corners",
+    "omarchy-hyprland-window-transparency", "omarchy-hyprland-workspace-layout-default",
+    "omarchy-icons-extras", "omarchy-network-wifi-connected", "omarchy-region",
+    "omarchy-region-cn", "omarchy-region-global", "omarchy-shell notifications isDnd",
+    "omarchy-sleep-disabled", "omarchy-snapshot list", "omarchy-sudo-docker --configured",
+    "omarchy-theme-extras", "omarchy-toggle-nightlight --status",
+    "systemctl --user -q is-enabled gcr-ssh-agent.socket",
+    "systemctl is-enabled --quiet sshd",
+))
+# The hardware checks are named too: others in that family unload a driver or
+# delete a setting.
+MENU_PROBE_RE = re.compile(
+    r"omarchy-hw-(?:aarch64|aarch64-apple|aarch64-gb10|aarch64-n1x|aarch64-qualcomm|amd-gfx6-8"
+    r"|apple-silicon|asus-rog|clamshell|dell-xps-haptic-touchpad|display|elgato-camlink-4k"
+    r"|external-monitors|facetimehd|fingerprint|framework16|hybrid-gpu|intel|intel-sof"
+    r"|intel-vaapi-driver|laptop|laptop-closed|n1x|nvidia|nvidia-display|nvidia-gsp"
+    r"|nvidia-without-gsp|platform|razer|surface|touchpad|touchscreen|vm|vulkan|webcam|x86)"
+    r"|omarchy-(?:hyprland-)?toggle-enabled [a-z0-9-]+")
+MENU_PROBE_BYTES = 4096
+MENU_PROBE_DEADLINE = 1.0
+# For all probes together; what is still unanswered by then counts as unknown.
+MENU_CONDITIONS_DEADLINE = 5.0
+# Quoted text, substitutions, groups and tests are taken whole, so the && and
+# || left over are the ones between terms.
+MENU_TERM_RE = re.compile(
+    r"""\$?'(?:[^'\\]|\\.)*'|"(?:\$\([^()]*\)|\$(?!\()|[^"$])*"|\$\([^()]*\)|\{ .*?; \}|\[\[ .*? \]\]|&&|\|\||.""",
+    re.S)
+MENU_CONDITION_CHARS = 2000
+MENU_ROUTE_CHARS = 200
 
 
 class Denied(Exception):
@@ -962,7 +994,8 @@ def _menu_normalize_item(item_id, entry):
         "action": action,
         "provider": entry.get("provider") if isinstance(entry.get("provider"), str) else "",
         "aliases": aliases,
-        "when": entry.get("when") if isinstance(entry.get("when"), str) else "",
+        **{field: entry[field] if isinstance(entry.get(field), str) else ""
+           for field in ("when", "disabled", "checked", "iconFont", "title", "description")},
     }
 
 
@@ -1021,9 +1054,19 @@ def _menu_merge(default_items, user_items):
     return merged, order
 
 
+MENU_TITLES = (("omarchy-restart-", "restart", "Restart %s"),
+               ("omarchy-refresh-", "reset", "Reset %s config"),
+               ("omarchy-channel-set ", "switch", "Switch to %s channel"))
+
+
 def _menu_title(label, argv):
-    restart = any(os.path.basename(token).startswith("omarchy-restart-") for token in argv)
-    return "Restart " + label if restart and not label.lower().startswith("restart") else label
+    """Update's leaves are bare nouns ("Shell", "Edge") that only make sense
+    under their own heading."""
+    for command, verb, title in MENU_TITLES:
+        if any(os.path.basename(token).startswith(command) for token in argv) \
+                and not label.lower().startswith(verb):
+            return title % label
+    return label
 
 
 def _menu_breadcrumb(item_id, merged):
@@ -1210,96 +1253,219 @@ def _menu_installed_packages():
     return _INSTALLED_PACKAGES
 
 
-def _menu_when_allows(when):
-    """Only shapes answerable without a shell are evaluated. Any other shape
-    (hardware probes, `compgen`, arbitrary shell) keeps the row: a dead
-    click beats a feature that silently disappears."""
-    when = str(when or "").strip()
-    if not when:
-        return True
+_MENU_PROBED = {}
 
-    m = MENU_WHEN_PKG_RE.match(when)
+
+def _menu_probe(argv):
+    """(succeeded, output) of a listed read-only command, or None. Dozens of
+    rows ask the same few questions, so each is asked once per run."""
+    command = " ".join(argv)
+    # grep -q prints nothing and only reads the one file it is given.
+    searches = len(argv) == 4 and argv[:2] == ["grep", "-q"] and argv[2][:1] != "-" and argv[3][:1] == "/"
+    if not searches and command not in MENU_PROBES and not MENU_PROBE_RE.fullmatch(command):
+        return None
+    if command not in _MENU_PROBED:
+        end = _MENU_PROBED.setdefault("", time.monotonic() + MENU_CONDITIONS_DEADLINE)
+        answer = None
+        if time.monotonic() < end:
+            try:
+                raw, truncated, status = run_bounded(argv, MENU_PROBE_BYTES, MENU_PROBE_DEADLINE,
+                                                     want_status=True)
+                if not truncated:
+                    answer = (status == 0, raw.decode("utf-8", "replace").rstrip("\n"))
+            except Denied:
+                answer = (False, "")
+        _MENU_PROBED[command] = answer
+    return _MENU_PROBED[command]
+
+
+def _menu_word(text):
+    """One word of a test, with a listed command substituted, or None."""
+    m = re.fullmatch(r'("?)\$\(([^()]*)\)\1', text)
     if m:
+        answer = _menu_probe(_menu_tokenize(m.group(2)) or [])
+        return None if answer is None else answer[1]
+    words = _menu_tokenize(text)
+    return words[0] if words and len(words) == 1 else None
+
+
+def _menu_test(text):
+    """One `[[ ]]` operand. Anything but a file test, -n/-z or a comparison
+    is unknown."""
+    m = re.fullmatch(r"-([dfxnz])\s+(.+)", text, re.S)
+    if m:
+        word = _menu_word(m.group(2))
+        if word is None:
+            return None
+        return {"d": os.path.isdir, "f": os.path.isfile, "n": bool, "z": lambda w: not w,
+                "x": lambda path: os.access(path, os.X_OK)}[m.group(1)](word)
+    m = re.fullmatch(r"""("[^"]*"|\$\([^()]*\))\s+([!=]=)\s+(.+)""", text, re.S)
+    if not m:
+        return None
+    left, right = _menu_word(m.group(1)), m.group(3)
+    # `*'text'*` asks for a substring; the tokenizer refuses every other glob.
+    inside = re.fullmatch(r"\*('[^']*')\*", right)
+    right = _menu_word(inside.group(1) if inside else right)
+    if left is None or right is None:
+        return None
+    return (right in left if inside else left == right) == (m.group(2) == "==")
+
+
+def _menu_command_holds(text):
+    argv = _menu_tokenize(re.sub(r"(\s+2?>\s*/dev/null)+$", "", text))
+    if not argv:
+        return None
+    if argv[0] == "omarchy-pkg-present":
         installed = _menu_installed_packages()
-        if installed is None:
-            return True  # truncated listing: unknown, not "not installed"
-        present = m.group(2) in installed
-        return (not present) if m.group(1) else present
-
-    m = MENU_WHEN_CMD_RE.match(when)
-    if m:
-        present = shutil.which(m.group(2)) is not None
-        return (not present) if m.group(1) else present
-
-    m = MENU_WHEN_PATH_RE.match(when)
-    if m:
-        negate, kind, quote_char = m.group(1), m.group(2), m.group(3)
-        path = m.group(4) if quote_char else m.group(5)
-        home = os.environ.get("HOME", "")
-        # Bash quoting: $HOME expands unless single-quoted, ~ only unquoted,
-        # so `[[ ! -d '$HOME' ]]` tests the literal string.
-        if quote_char != "'":
-            if home:
-                path = MENU_HOME_VAR_RE.sub(home, path)
-            if quote_char is None and (path == "~" or path.startswith("~/")):
-                path = home + path[1:]
-        exists = os.path.isdir(path) if kind == "d" else os.path.isfile(path)
-        return (not exists) if negate else exists
-
-    return True
+        return None if installed is None else len(argv) > 1 and installed.issuperset(argv[1:])
+    if argv[0] == "omarchy-cmd-present":
+        return len(argv) > 1 and all(shutil.which(name) for name in argv[1:])
+    if argv[:2] == ["compgen", "-G"] and len(argv) == 3:
+        return next(glob.iglob(argv[2]), None) is not None
+    answer = _menu_probe(argv)
+    return None if answer is None else answer[0]
 
 
-def _menu_commands(confirmed_installs=False):
-    """Rows in Commands.js's shape, so Spotlight.qml dispatches them alike.
+def _menu_holds(text, term=None):
+    """True, False, or None for a condition this cannot answer.
 
-    Excluded rather than guessed at: install.*/remove.* (package management,
-    and most `when` conditions) except the confirmed Docker DB install;
-    system.* (curated with confirmations in Commands.js); MENU_SKIP_IDS;
-    `provider` entries, whose rows come from runtime code; and any action
-    that is not a plain argv.
+    && and || run left to right with equal precedence and stop early, as in
+    Bash: a probe behind a failed one may be slow or ask for a password.
     """
-    default_items = _menu_parse_items(_menu_read_default())
-    user_items = _menu_parse_items(_menu_read_user())
-    merged, order = _menu_merge(default_items, user_items)
+    if len(text) > MENU_CONDITION_CHARS:
+        return None
+    parts = [["", ""]]
+    for piece in MENU_TERM_RE.findall(text):
+        if piece in ("&&", "||"):
+            parts.append([piece, ""])
+        else:
+            parts[-1][1] += piece
+    # Inside [[ ]] && binds tighter than ||, which left to right would misread.
+    if term and len({op for op, _ in parts[1:]}) > 1:
+        return None
+    value = None
+    for op, part in parts:
+        if (op == "&&" and value is False) or (op == "||" and value is True):
+            continue
+        part = part.strip()
+        negate = re.match(r"!\s+", part)
+        part = part[negate.end():] if negate else part
+        if term:
+            result = term(part)
+        elif part.startswith("{ ") and part.endswith("; }"):
+            result = _menu_holds(part[2:-3])
+        elif part.startswith("[[ ") and part.endswith(" ]]"):
+            result = _menu_holds(part[3:-3], _menu_test)
+        else:
+            result = _menu_command_holds(part)
+        if negate and result is not None:
+            result = not result
+        # An unknown left side still loses to a decisive right one.
+        decisive = {"&&": False, "||": True}.get(op)
+        value = result if not op or value is not None or result is decisive else None
+    return value
+
+
+def _menu_when_allows(when):
+    """An unknown condition keeps the row: a dead click beats a feature that
+    silently disappears."""
+    return not when or _menu_holds(when) is not False
+
+
+def _menu_route(item_id, merged):
+    """The Omarchy menu's own name for an entry. It lowercases routes, turns
+    `_` into `-`, and opens its root for one it does not know, so an id that
+    would not survive falls back to the closest ancestor that does."""
+    for _ in range(MENU_BREADCRUMB_DEPTH):
+        if not item_id or item_id not in merged:
+            break
+        if item_id == item_id.lower().replace("_", "-") and item_id not in ("go", "menu") \
+                and len(item_id) <= MENU_ROUTE_CHARS and item_id.isprintable():
+            return item_id
+        item_id = merged[item_id]["parent"]
+    return "root"
+
+
+def _menu_visible(merged, allowed):
+    """The ids MenuModel.js's isVisible keeps: a submenu with nothing left in
+    it goes too. This works up from the rows that show by themselves, so each
+    entry is visited once even where submenus link back to each other."""
+    holders = {}
+    for item_id in merged:
+        entry = merged[item_id]
+        if entry["kind"] != "action" and not entry["provider"]:
+            target = entry["target"] if entry["kind"] == "link" else item_id
+            holders.setdefault(target, []).append(item_id)
+    visible = set()
+    found = [item_id for item_id in merged
+             if merged[item_id]["kind"] == "action" or merged[item_id]["provider"]]
+    while found:
+        item_id = found.pop()
+        if item_id not in visible and allowed[item_id]:
+            visible.add(item_id)
+            found += holders.pop(merged[item_id]["parent"], ())
+    return visible
+
+
+def _menu_rows():
+    """The whole visible menu, in its own order. A row carries one of:
+
+      argv   an Omarchy command that needs no shell, run directly
+      route  anything else (shell syntax, other programs, lists built at
+             runtime), which the Omarchy menu runs or opens itself; `action`
+             is its shell line, only read to decide whether to confirm it
+      menu   the id of a submenu whose rows are in this list
+      apps   Omarchy's own application list, which Spotlight has already
+    """
+    merged, order = _menu_merge(_menu_parse_items(_menu_read_default()),
+                                _menu_parse_items(_menu_read_user()))
+    visible = _menu_visible(merged, {item_id: _menu_when_allows(merged[item_id]["when"])
+                                     for item_id in order})
 
     rows = []
     json_chars = 0
     for item_id in order:
         if len(rows) >= MENU_MAX_ITEMS:
             break
-        docker_db = confirmed_installs and item_id == DOCKER_DB_MENU_ID
-        if not docker_db and (item_id.startswith(MENU_SKIP_PREFIXES)
-                              or item_id in ("install", "remove", "system")):
-            continue
-        if item_id in MENU_SKIP_IDS:
-            continue
         entry = merged[item_id]
-        # kind, not a truthy `action`: the merge keeps kind in sync with
-        # the entry because each source's normalization sets both.
-        if entry.get("kind") != "action":
+        if item_id == "root" or item_id not in visible:
             continue
-        if entry.get("provider"):
-            continue
-        argv = _menu_resolve_argv(entry.get("action"))
-        if not argv or (docker_db and argv != DOCKER_DB_INSTALL_ARGV):
-            continue
-        if not _menu_when_allows(entry.get("when")):
-            continue
-        label = clamp_text(entry.get("label") or item_id, MENU_LABEL_CHARS)
+        label = clamp_text(entry["label"], MENU_LABEL_CHARS)
         if not label:
             continue
-        aliases = entry.get("aliases")
-        keywords = " ".join(a for a in aliases if isinstance(a, str)) if isinstance(aliases, list) else ""
+        leaf = item_id.rsplit(".", 1)[-1].replace("-", " ").replace("_", " ")
         row = {
-            "key": "menu:" + item_id,
-            "title": _menu_title(label, argv),
+            "id": item_id,
+            "parent": entry["parent"],
+            "title": label,
             "subtitle": _menu_breadcrumb(item_id, merged),
-            "icon": clamp_text(entry.get("icon") or "", 8),
-            "argv": argv,
-            "keywords": clamp_text(keywords, MENU_LABEL_CHARS),
+            "icon": clamp_text(entry["icon"], 8),
+            "iconFont": clamp_text(entry["iconFont"], 64),
+            "heading": clamp_text(entry["title"], MENU_LABEL_CHARS),
+            "description": clamp_text(entry["description"], MENU_LABEL_CHARS),
+            "keywords": clamp_text(" ".join(entry["aliases"] + [leaf]), MENU_LABEL_CHARS),
+            "disabled": bool(entry["disabled"]) and _menu_holds(entry["disabled"]) is True,
+            "checked": bool(entry["checked"]) and _menu_holds(entry["checked"]) is True,
+            "unlisted": item_id in MENU_SKIP_IDS,
         }
-        if docker_db:
-            row["confirm"] = True
+        target = merged.get(entry["target"])
+        if entry["provider"] == "apps":
+            row["apps"] = True
+        elif entry["kind"] == "action":
+            argv = _menu_resolve_argv(entry["action"])
+            if argv:
+                row["argv"] = argv
+                row["title"] = _menu_title(label, argv)
+            else:
+                row["route"] = _menu_route(item_id, merged)
+                row["action"] = entry["action"][:MENU_ACTION_CHARS]
+        elif entry["kind"] == "link" and target and target["kind"] == "menu" and not target["provider"]:
+            row["menu"] = entry["target"]
+        elif entry["kind"] == "link" or entry["provider"]:
+            row["route"] = _menu_route(item_id, merged)
+        else:
+            row["menu"] = item_id
+        row = {key: value for key, value in row.items() if value}
         row_chars = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
         if rows and json_chars + row_chars > MENU_JSON_BUDGET_CHARS:
             break
@@ -1533,9 +1699,27 @@ def cmd_read_hides():
     emit({"hides": hides})
 
 
-def cmd_read_menu_commands(argv):
-    # Older QML can still call this helper while an installed update reloads.
-    emit({"commands": _menu_commands(confirmed_installs=argv == ["confirm-install"])})
+def cmd_read_menu():
+    emit({"items": _menu_rows()})
+
+
+def _summon_menu(route):
+    raw, _ = view_output(["omarchy", "menu", "summon", route], 4096,
+                         PLUGINS_DEADLINE, "the Omarchy menu did not answer")
+    if raw.strip() != b"ok":
+        raise Denied("the Omarchy menu could not be opened")
+    emit({"opened": True})
+
+
+def cmd_open_menu_route(argv):
+    """Runs an action or opens a submenu inside the Omarchy menu, which is
+    where its shell string is evaluated. An unknown route also answers "ok"
+    and opens the root menu, so the id is checked first."""
+    merged, _ = _menu_merge(_menu_parse_items(_menu_read_default()),
+                            _menu_parse_items(_menu_read_user()))
+    if len(argv) != 1 or (argv[0] != "root" and _menu_route(argv[0], merged) != argv[0]):
+        raise Denied("no such Omarchy menu entry")
+    _summon_menu(argv[0])
 
 
 def cmd_open_appearance_menu(argv):
@@ -1546,11 +1730,7 @@ def cmd_open_appearance_menu(argv):
     for prefix in ("appearance", "style"):
         route = prefix + "." + argv[0]
         if route in items:
-            raw, _ = view_output(["omarchy", "menu", "summon", route], 4096,
-                                 PLUGINS_DEADLINE, "appearance picker unavailable")
-            if raw.strip() != b"ok":
-                raise Denied("appearance picker could not be opened")
-            emit({"opened": True})
+            _summon_menu(route)
             return
     raise Denied("appearance picker route unavailable")
 
@@ -3567,7 +3747,8 @@ COMMANDS = {
     "reset-usage": (cmd_reset_usage, False),
     "read-usage": (cmd_read_usage, False),
     "read-hides": (cmd_read_hides, False),
-    "read-menu-commands": (cmd_read_menu_commands, True),
+    "read-menu": (cmd_read_menu, False),
+    "open-menu-route": (cmd_open_menu_route, True),
     "open-appearance-menu": (cmd_open_appearance_menu, True),
     "read-plugins": (cmd_read_plugins, False),
     "summon-plugin": (cmd_summon_plugin, True),

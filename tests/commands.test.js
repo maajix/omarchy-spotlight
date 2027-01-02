@@ -82,7 +82,7 @@ test("QML discovers plugins and dispatches plugin and appearance actions through
     shell: { summon: () => assert.fail("scoped summon used"),
       toggle: () => assert.fail("scoped toggle used") },
     pluginId: "io.github.maajix.spotlight", opened: true,
-    pluginCommands: [{ id: "old.plugin" }], menuCommands: [],
+    pluginCommands: [{ id: "old.plugin" }], menuCommands: [], curatedCommands: Commands.commands(),
     maxHelperPayloadChars: 524288, maxAppCandidates: 512, usage: {},
     helperArgv: args => ["python3", "/helper"].concat(args),
     rebuild: () => { rebuilds++ }, row: r => r,
@@ -91,7 +91,7 @@ test("QML discovers plugins and dispatches plugin and appearance actions through
   const context = vm.createContext({ root, pluginsProc, pluginSummonProc, Commands,
     Fuzzy: require("../lib/Fuzzy.js"), Frecency: require("../lib/Frecency.js"),
     Query: require("../lib/Query.js"), Util: { execArgv: argv => { executed = Array.from(argv) } } })
-  for (const name of ["helperReply", "refreshPluginCommands", "loadPluginCommands", "commandRows", "activate"]) {
+  for (const name of ["helperReply", "refreshPluginCommands", "loadPluginCommands", "commandMatch", "commandRows", "activate"]) {
     const source = qml.match(new RegExp("  function " + name + "\\([^]*?\n  \\}"))[0]
     vm.runInContext(source, context)
     root[name] = context[name]
@@ -127,4 +127,63 @@ test("QML discovers plugins and dispatches plugin and appearance actions through
     assert.equal(dismissed, true)
     assert.deepEqual(executed, ["python3", "/helper", "open-appearance-menu", picker])
   }
+})
+
+test("one list decides which rows take a second Enter", () => {
+  const confirmed = entries.filter(c => Commands.needsConfirm("cmd:" + c.key, c.argv)).map(c => c.key)
+  assert.deepEqual(confirmed, ["ses.logout", "ses.reboot", "ses.off"])
+  assert.ok(entries.every(c => c.confirm === undefined), "a flag beside the list")
+  for (const [key, argv, expected] of [
+    ["reminder.clear", ["omarchy", "reminder", "clear"], true],
+    ["cmd:menu:trigger.reminder.clear", ["omarchy-reminder", "clear"], true],
+    ["cmd:menu:trigger.reminder.show", ["omarchy-reminder", "show"], false],
+    ["cmd:menu:update.config.tmux", ["omarchy-anything"], true],
+    ["menu:update.channel.edge", null, true],
+    ["menu:install.development.docker-dbs", null, true],
+    ["cmd:menu:remove.gaming.steam", null, true],
+    ["cmd:menu:remove.factory-reset", null, true],
+    ["cmd:menu:install.style.font.fira", null, true],
+    ["cmd:menu:install.package", null, false],
+    ["menu:remove.package", null, false],
+    ["menu:remove.gaming.vibes", null, false],
+    ["cmd:menu:appearance.branding.about.default", ["omarchy-branding-about", "reset"], true],
+    ["menu:appearance.branding.screensaver.default", ["omarchy-branding-screensaver", "reset"], true],
+    ["menu:appearance.branding.about.text", ["omarchy-branding-about", "text"], false],
+    ["menu:update.process.shell", ["omarchy-restart-shell"], false],
+    ["menu:system.shutdown", ["omarchy", "system", "shutdown"], true],
+    ["menu:system.logout", null, true],
+    ["menu:system.lock", ["omarchy", "system", "lock"], false],
+    // The same commands under an id of the user's own, in every spelling.
+    ["menu:custom.off", "omarchy system shutdown", true],
+    ["menu:custom.off", ["omarchy-system", "shutdown"], true],
+    ["menu:custom.off", "sleep 1;  omarchy  system reboot", true],
+    ["menu:custom.off", ["omarchy-launch-floating-terminal-with-presentation", "omarchy-system logout"], true],
+    ["menu:custom.off", "systemctl --no-wall poweroff", true],
+    ...["poweroff", "reboot", "shutdown now", "sudo /usr/bin/reboot", "halt -p", "omarchy logout", "omarchy system firmware",
+      "sh -c 'sleep 5 && poweroff'", "systemctl isolate poweroff.target", "systemctl soft-reboot", "uwsm stop", "hyprshutdown",
+      "hyprctl dispatch exit", "hyprctl dispatch 'hl.dsp.exit()'", "loginctl terminate-user me"
+    ].map(command => ["menu:custom.off", command, true]),
+    ...["omarchy update firmware", "omarchy system stats", "systemctl suspend", "hyprctl dispatch workspace 1", "uwsm app -- foot",
+      "notify-send rebooted", "omarchy-hw-asphalt"
+    ].map(command => ["menu:custom.other", command, false]),
+    ["menu:custom.reset", "omarchy refresh hyprland", true],
+    ["menu:custom.reset", "omarchy-setup-factory-reset", true],
+    ["menu:custom.reset", ["omarchy-reinstall-configs"], true],
+    ["menu:custom.reset", "omarchy branding about reset", true],
+    ["menu:custom.channel", "omarchy channel set edge", true],
+    ["menu:custom.steam", "omarchy install gaming steam", true],
+    ["menu:custom.steam", ["omarchy-remove-gaming-steam"], true],
+    ["menu:custom.vim", "omarchy pkg drop vim", true],
+    ["menu:custom.pick", "omarchy pkg install", false],
+    // Pickers on their own; with an argument they delete it without asking.
+    ["menu:remove.theme", ["omarchy-theme-remove"], false],
+    ["menu:remove.theme", "omarchy-theme-remove tokyo-night", true],
+    ["menu:custom.theme", "omarchy theme remove tokyo-night", true],
+    ["menu:custom.theme", "omarchy-theme-remove; true", false],
+    ["menu:custom.lock", "omarchy system lock", false],
+    ["menu:custom.channel", "omarchy channel current", false],
+    ["menu:custom.mine", "my-omarchy-remove-things", false],
+    ["file:/menu:install.x", null, false],
+    ["", undefined, false]
+  ]) assert.equal(Commands.needsConfirm(key, argv), expected, key)
 })

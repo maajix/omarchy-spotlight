@@ -4,6 +4,7 @@ const path = require("node:path")
 const test = require("node:test")
 const vm = require("node:vm")
 const Apps = require("../lib/Apps.js")
+const Commands = require("../lib/Commands.js")
 const Frecency = require("../lib/Frecency.js")
 const Fuzzy = require("../lib/Fuzzy.js")
 
@@ -14,7 +15,7 @@ const Util = { clamp: (value, min, max) => Math.max(min, Math.min(max, value)), 
 // passing when a function is split into helpers.
 function load(globals, state) {
   const root = Object.assign({}, state)
-  const context = vm.createContext(Object.assign({ root }, globals))
+  const context = vm.createContext(Object.assign({ root, Commands }, globals))
   for (const [, name, params, body] of source.matchAll(/^  function (\w+)\((.*?)\) \{\n([\s\S]*?)^  \}/gm))
     if (!(name in root)) root[name] = vm.runInContext("(function(" + params + ") {" + body + "})", context)
   return root

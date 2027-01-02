@@ -16,7 +16,7 @@ const root = {
   helperArgv: args => ['python3', 'spotlight-helper', ...args]
 };
 for (const name of ['resetFolders', 'leaveSettingsPanel', 'stopCurrencyProcess', 'resetView', 'updateCurrency', 'syncView', 'refreshPluginCommands',
-    'rebuild', 'refreshSettings', 'refreshReminders', 'refreshToggleStates', 'resumeTour']) root[name] = noop;
+    'rebuild', 'refreshSettings', 'refreshReminders', 'refreshToggleStates', 'refreshMenuCommands', 'resumeTour']) root[name] = noop;
 const context = vm.createContext({root, Query: require('../lib/Query.js'), Currency: require('../lib/Currency.js'),
   WeatherIntent: require('../lib/WeatherIntent.js'), Web: require('../lib/Web.js'),
   AiOptions: require('../lib/AiOptions.js'),

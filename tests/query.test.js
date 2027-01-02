@@ -50,6 +50,7 @@ test("view prefixes offer completions without replacing filtered queries", () =>
   assert.deepEqual(Query.viewCompletions("s"), ["ssh", "services"])
   assert.deepEqual(Query.viewCompletions("dock:"), ["docker"])
   assert.deepEqual(Query.viewCompletions("moun"), ["mounts"])
+  assert.deepEqual(Query.viewCompletions("m"), ["mounts", "menu"])
   assert.deepEqual(Query.viewCompletions("aud"), ["audio"])
   assert.deepEqual(Query.viewCompletions("wif"), ["wifi"])
   assert.deepEqual(Query.viewCompletions("blue"), ["bluetooth"])
@@ -137,4 +138,12 @@ test("query prefixes and colon filters use separate context namespaces", () => {
   ])
   assert.equal(Query.contextKey(Query.parse("f report")), "filter:file:report")
   assert.deepEqual(Query.contextKeys(Query.parse("x")), [])
+})
+
+test("a destructive row is the default only as the best match, never by elimination", () => {
+  const noop = { kind: "noop" }, clear = { kind: "shell", confirm: true, resultType: "action" }
+  const web = { kind: "url", resultType: "web" }
+  assert.equal(Query.firstSelectableIndex([clear, web], "clear"), 0)
+  assert.equal(Query.firstSelectableIndex([noop, clear, web], "reminders"), 2)
+  assert.equal(Query.firstSelectableIndex([noop, clear], "reminders"), 0)
 })
