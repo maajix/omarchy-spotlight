@@ -88,6 +88,8 @@ Rectangle {
     id: popup
     // The key that opened the menu, when it was a letter to filter by.
     property string typed: ""
+    // The choice the user moved to. New options may arrive while the menu is open.
+    property var picked: null
     readonly property var choices: Choices.filter(menu.options, field.text)
     y: popup.visible && menu.bounds
        && menu.mapToItem(menu.bounds, 0, menu.height + Style.space(4) + popup.height).y > menu.bounds.height
@@ -111,12 +113,20 @@ Rectangle {
     }
     // Later, because the list resets its own index when its rows change.
     onChoicesChanged: Qt.callLater(popup.reselect)
+    function highlight(index) {
+      list.currentIndex = index
+      popup.picked = popup.choices[index] ? popup.choices[index].value : null
+    }
     function reselect() {
       pointerGate.reset()
-      list.currentIndex = field.text ? 0 : menu.indexOfValue()
+      var kept = popup.choices.findIndex(function(choice) { return choice.value === popup.picked })
+      list.currentIndex = kept >= 0 ? kept : field.text ? 0 : menu.indexOfValue()
       list.positionViewAtIndex(list.currentIndex, ListView.Contain)
     }
-    onClosed: popup.typed = ""
+    onClosed: {
+      popup.typed = ""
+      popup.picked = null
+    }
 
     // Filtering slides rows under a resting pointer; only one that moved may
     // take the selection from the keyboard.
@@ -136,6 +146,7 @@ Rectangle {
         maximumLength: 128
         clip: true
         selectByMouse: true
+        onTextChanged: popup.picked = null
         color: menu.chrome.foreground
         selectionColor: menu.chrome.accentFill
         selectedTextColor: menu.chrome.foreground
@@ -162,7 +173,7 @@ Rectangle {
           }
           else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
             pointerGate.reset()
-            list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + (event.key === Qt.Key_Down ? 1 : -1)))
+            popup.highlight(Math.max(0, Math.min(list.count - 1, list.currentIndex + (event.key === Qt.Key_Down ? 1 : -1))))
           }
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) list.pick()
           else return
@@ -230,7 +241,7 @@ Rectangle {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onPositionChanged: function(mouse) {
-              if (pointerGate.moved(this, mouse)) list.currentIndex = parent.index
+              if (pointerGate.moved(this, mouse)) popup.highlight(parent.index)
             }
             onClicked: {
               list.currentIndex = parent.index

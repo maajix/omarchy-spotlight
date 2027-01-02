@@ -1375,6 +1375,7 @@ def opencode_efforts(executable, directory, env):
     answers with an empty list until its providers have loaded, and `opencode
     api` asks just once.
     """
+    from http.client import HTTPException
     from urllib.request import ProxyHandler, Request, build_opener
     end = time.monotonic() + OPENCODE_CATALOG_DEADLINE
     password = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
@@ -1410,7 +1411,7 @@ def opencode_efforts(executable, directory, env):
         run_bounded([executable, "serve", "--hostname", "127.0.0.1", "--port", "0"], 64 * 1024,
                     OPENCODE_CATALOG_DEADLINE, on_line=on_line, cwd=directory,
                     env={**env, "OPENCODE_PASSWORD": password})
-    except (CatalogRead, OSError, ValueError, Denied):
+    except (CatalogRead, HTTPException, OSError, ValueError, Denied):
         pass
     return found
 
@@ -3648,7 +3649,8 @@ def ai_json_text(text):
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
     if fenced:
         text = fenced.group(1).strip()
-    decoder = json.JSONDecoder()
+    # Without a schema a model may break a line inside a string instead of writing \n.
+    decoder = json.JSONDecoder(strict=False)
     found = None
     index = text.find("{")
     while index != -1:
@@ -3668,7 +3670,7 @@ def ai_result(raw, provider, allow_weather=False, weather_request=False):
         text = raw.decode("utf-8")
         if provider == "opencode":
             text = ai_json_text(text)
-        value = json.loads(text)
+        value = json.loads(text, strict=provider != "opencode")
         if provider == "claude":
             value = value.get("structured_output") or value.get("result")
             if isinstance(value, str):
@@ -3819,7 +3821,7 @@ def ai_partial_text(fragment):
     if raw.endswith("\\"):
         raw = raw[:-1]
     try:
-        text = json.loads('"' + raw + '"')
+        text = json.loads('"' + raw + '"', strict=False)
     except ValueError:
         return ""
     # A piece may end between the halves; the next one brings the other.

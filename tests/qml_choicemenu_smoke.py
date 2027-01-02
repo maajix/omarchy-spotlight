@@ -130,6 +130,17 @@ ShellRoot {
           keys.mouseClick(row, 10, 5)
         } else if (root.phase === 17) {
           root.check(root.picked.join() === "long-b,long-a,short", "A click picked another row: " + root.picked)
+          // A model list or a saved setting may arrive while the menu is open.
+          keys.keyClick(Qt.Key_Return)
+        } else if (root.phase === 18) {
+          keys.keyClick(Qt.Key_Down)
+          root.check(root.highlighted() === b, "Down did not move the selection: " + root.highlighted())
+          menu.options = menu.options.slice()
+        } else if (root.phase === 19) {
+          root.check(root.highlighted() === b, "New options moved the selection: " + root.highlighted())
+          keys.keyClick(Qt.Key_Return)
+        } else if (root.phase === 20) {
+          root.check(root.picked.join() === "long-b,long-a,short,long-b", "Enter picked another row: " + root.picked)
         } else {
           console.log("CHOICEMENU_SMOKE_OK")
           Qt.quit()

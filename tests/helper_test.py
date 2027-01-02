@@ -664,6 +664,11 @@ class HelperTests(unittest.TestCase):
                     "Here you go:\n" + json.dumps(answer), json.dumps(nested)):
             self.assertEqual(HELPER.ai_result(raw.encode(), "opencode"),
                              {**answer, "artifacts": []})
+        broken = '{"kind": "answer", "text": "One\n\nTwo", "commands": []}'
+        self.assertEqual(HELPER.ai_result(broken.encode(), "opencode")["text"], "One\n\nTwo")
+        self.assertEqual(HELPER.ai_partial_text(broken[:-20]), "One\n\nTwo")
+        with self.assertRaises(HELPER.Denied):
+            HELPER.ai_result(broken.encode(), "codex")
 
     def test_opencode_progress_shows_the_answer_text_and_not_its_json(self):
         answer = json.dumps({"kind": "answer", "text": "Hello \u201cyou\u201d\nNext", "commands": []})
