@@ -7,9 +7,11 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import select
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -32,7 +34,16 @@ HELPER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HELPER)
 
 
+# The real one reads the OpenCode settings of whoever runs the tests.
+OPENCODE_WEB_SEARCH = HELPER.opencode_web_search
+
+
 class HelperTests(unittest.TestCase):
+    def setUp(self):
+        chosen = mock.patch.object(HELPER, "opencode_web_search", return_value={"provider": "exa"})
+        chosen.start()
+        self.addCleanup(chosen.stop)
+
     def test_answer_text_rejects_hidden_controls_but_keeps_code_whitespace(self):
         text = "Example\n```bash\necho ok\n\tprintf 'hello'\n```"
         payload = {"kind": "answer", "text": text, "commands": []}
@@ -457,7 +468,7 @@ class HelperTests(unittest.TestCase):
 
     def test_ai_normalizes_null_artifacts_and_rejects_other_non_arrays(self):
         answer = {"kind": "answer", "text": "Hello", "commands": []}
-        for provider in ("codex", "claude"):
+        for provider in ("codex", "claude", "opencode"):
             for artifacts in (None, [], "", {}, False, 0):
                 with self.subTest(provider=provider, artifacts=artifacts):
                     payload = {**answer, "artifacts": artifacts}
@@ -518,26 +529,272 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(len(set(directories)), 4)
         self.assertTrue(all(not directory.exists() for directory in directories))
 
+    def test_opencode_uses_a_private_directory_and_a_deny_all_agent(self):
+        directories = set()
+        result = {"kind": "answer", "text": "Hello", "commands": []}
+        def fake_run(argv, *args, **kwargs):
+            directory = Path(kwargs["cwd"])
+            env = kwargs["env"]
+            directories.add(directory)
+            self.assertEqual(argv[0], "/usr/bin/opencode")
+            self.assertEqual(env["OPENCODE_CONFIG_PROJECT_DISABLE"], "1")
+            self.assertEqual(env["OPENCODE_DISABLE_CLAUDE_CODE"], "1")
+            self.assertNotIn("OPENCODE_CONFIG", env)
+            self.assertNotIn("OPENCODE_CONFIG_CONTENT", env)
+            self.assertNotIn("OPENCODE_DB", env)
+            self.assertEqual(env["OPENCODE_API_KEY"], "test-key")
+            self.assertEqual(directory.parent, Path("/tmp"))
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+            self.assertEqual(kwargs["env"]["PWD"], str(directory))
+            self.assertEqual(kwargs["env"]["OPENCODE_CONFIG_DIR"], str(directory / "config"))
+            self.assertEqual(stat.S_IMODE((directory / "config").stat().st_mode), 0o700)
+            config = json.loads((directory / "config" / "opencode.json").read_text())
+            self.assertEqual(config["agents"]["spotlight"]["permissions"],
+                             json.loads(opencode_agents(web_search))[0]["permissions"])
+            self.assertEqual(config["policies"], [
+                {"action": action, "resource": "*", "effect": "deny"}
+                for action in ("plugin.use", "mcp.use", "skill.use")])
+            self.assertEqual(config["websearch"], {"provider": "exa"} if web_search else False)
+            self.assertEqual(env["OPENCODE_DISABLE_AUTOUPDATE"], "1")
+            self.assertNotIn("OPENCODE_PASSWORD", env)
+            preflight = opencode_preflight(argv, web_search)
+            if preflight is not None:
+                return preflight
+            self.assertIn("--standalone", argv)
+            self.assertIn("--archived", argv)
+            self.assertEqual(argv[argv.index("--agent") + 1], "spotlight")
+            self.assertEqual(argv[argv.index("--format") + 1], "json")
+            self.assertNotIn("--effort", argv)
+            self.assertNotIn("private question", " ".join(argv))
+            self.assertIn(b"User request: private question", args[2])
+            kwargs["on_line"](json.dumps({"type": "text", "part": {
+                "type": "text", "id": "part-1", "text": json.dumps(result)}}).encode())
+            return b"", False, 0
+        for web_search in (False, True):
+            with mock.patch.dict(os.environ, {
+                    "PWD": "/untrusted/project", "OPENCODE_CONFIG": "/untrusted/config",
+                    "OPENCODE_CONFIG_DIR": "/untrusted/config", "OPENCODE_CONFIG_CONTENT": "{}",
+                    "OPENCODE_DB": "/untrusted/database", "OPENCODE_API_KEY": "test-key",
+                    "OPENCODE_PASSWORD": "server-secret"}), \
+                 mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+                 mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
+                reply = run(HELPER.cmd_ai, ["opencode", "opencode/model", "",
+                                            "true" if web_search else "false"], b'{"query": "private question"}')
+            self.assertEqual(reply["result"]["artifacts"], [])
+        self.assertEqual(len(directories), 2)
+        self.assertTrue(all(not directory.exists() for directory in directories))
+
+    def test_opencode_searches_only_the_way_the_user_chose_in_opencode(self):
+        stored = {"stored": '"tavily"'}
+        cases = (
+            ({"opencode.json": '{"websearch": {"provider": "exa"}}', **stored}, {"provider": "exa"}),
+            ({"opencode.json": '{"websearch": {"provider": "random"}}'}, {"provider": "random"}),
+            ({"opencode.json": '{"websearch": false}', **stored}, False),
+            ({"opencode.json": '{"websearch": {"provider": "exa"}}',
+              "opencode.jsonc": '{"websearch": {"provider": "parallel"}}'}, {"provider": "parallel"}),
+            ({"opencode.jsonc": '{ // note\n"$schema": "https://opencode.ai/config.json", /* a, } */\n'
+                                '"websearch": {"provider": "exa",}, // why\n}'}, {"provider": "exa"}),
+            ({"opencode.json": '{"model": "a/b"}', **stored}, {"provider": "tavily"}),
+            ({"stored": '"random"'}, {"provider": "random"}),
+            ({"stored": "false"}, False),
+            # Nothing chosen: searching anyway could use an account that charges.
+            ({}, None), ({"stored": None}, None), ({"stored": "broken"}, None),
+            ({"opencode.json": '{"websearch": {"provider": 5}}'}, None),
+            ({"opencode.json": "{broken", **stored}, None),
+        )
+        for files, expected in cases:
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as home, \
+                 mock.patch.dict(os.environ, {"HOME": home}):
+                os.environ.pop("XDG_CONFIG_HOME", None)
+                os.environ.pop("XDG_DATA_HOME", None)
+                config, data = Path(home, ".config", "opencode"), Path(home, ".local", "share", "opencode")
+                config.mkdir(parents=True)
+                data.mkdir(parents=True)
+                for name, text in files.items():
+                    if name != "stored":
+                        (config / name).write_text(text)
+                if "stored" in files:
+                    with contextlib.closing(sqlite3.connect(data / "opencode.db")) as store:
+                        store.execute("CREATE TABLE kv (key text PRIMARY KEY, value text NOT NULL)")
+                        if files["stored"] is not None:
+                            store.execute("INSERT INTO kv VALUES ('websearch:provider', ?)", (files["stored"],))
+                        store.commit()
+                if expected is None:
+                    with self.assertRaisesRegex(HELPER.Denied, "web search provider"):
+                        OPENCODE_WEB_SEARCH()
+                else:
+                    self.assertEqual(OPENCODE_WEB_SEARCH(), expected)
+
+    def test_opencode_requires_a_version_that_supports_archived_sessions(self):
+        old = b"opencode v2.2.5\n"
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded",
+                               side_effect=lambda argv, *a, **k: opencode_preflight(argv, False, old)):
+            with self.assertRaisesRegex(HELPER.Denied, r"2\.3\.0.*opencode upgrade"):
+                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
+
+    def test_opencode_refuses_managed_configuration_before_starting_the_cli(self):
+        with tempfile.TemporaryDirectory() as system_config, \
+             mock.patch.object(HELPER, "OPENCODE_SYSTEM_CONFIG", system_config), \
+             mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded") as bounded:
+            with self.assertRaisesRegex(HELPER.Denied, "cannot isolate OpenCode"):
+                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
+            bounded.assert_not_called()
+
+    def test_opencode_may_read_public_pages_but_not_local_addresses(self):
+        def effect(url, web_search=True):
+            # OpenCode's own rule: `*` is any text, `?` any character, the last match wins.
+            found = None
+            for rule in HELPER.opencode_permissions(web_search):
+                pattern = re.escape(rule["resource"]).replace(r"\*", ".*").replace(r"\?", ".")
+                if rule["action"] in ("*", "webfetch") and re.fullmatch(pattern, url, re.S):
+                    found = rule["effect"]
+            return found
+        for host in ("localhost", "127.0.0.1", "127.1", "0.0.0.0", "10.0.0.5", "172.16.0.1", "172.31.255.1",
+                     "192.168.1.1", "169.254.169.254", "[::1]", "[::ffff:127.0.0.1]", "[fc00::1]",
+                     "[fd12:3456::1]", "[fe80::1]", "[febf::1]"):
+            for scheme in ("http", "https"):
+                for rest in ("", "/", "/admin?set=1", ":8080", ":8080/a"):
+                    url = scheme + "://" + host + rest
+                    self.assertEqual(effect(url), "deny", url)
+        for url in ("https://example.com", "https://example.com/a?next=http://127.0.0.1/", "http://example.com:8080/x",
+                    "https://localhost.run/docs", "https://1.1.1.1/", "https://172.15.0.1/", "https://172.32.0.1/",
+                    "https://192.169.1.1/", "https://[2606:4700::1111]/", "https://en.wikipedia.org/wiki/Localhost"):
+            self.assertEqual(effect(url), "allow", url)
+            self.assertEqual(effect(url, web_search=False), "deny", url)
+
+    def test_opencode_refuses_a_policy_that_is_not_enforced(self):
+        for web_search in (False, True):
+            altered = json.loads(opencode_agents(web_search))
+            altered[0]["request"]["headers"] = {"x-unexpected": "value"}
+            tampered = [
+                json.dumps([{"id": "build", "permissions": []}]).encode(),
+                json.dumps(altered).encode(),
+                opencode_agents(not web_search),
+                opencode_agents(web_search, [{"action": "bash", "resource": "*", "effect": "allow"}]),
+            ]
+            if web_search:
+                tampered.append(opencode_agents(True, [
+                    {"action": "web*", "resource": "*", "effect": "deny"}]))
+                tampered.append(opencode_agents(True, [
+                    {"action": "webfetch", "resource": "*", "effect": "allow"}]))
+                # The local addresses dropped, incomplete, or before the allow rule.
+                for rearrange in (lambda rules: rules[:3], lambda rules: rules[:-1],
+                                  lambda rules: rules[:1] + rules[3:] + rules[1:3]):
+                    reordered = json.loads(opencode_agents(True))
+                    reordered[0]["permissions"] = rearrange(reordered[0]["permissions"])
+                    tampered.append(json.dumps(reordered).encode())
+            for agents in tampered:
+                with self.subTest(web_search=web_search, agents=agents), \
+                     mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+                     mock.patch.object(HELPER, "run_bounded",
+                                       side_effect=lambda argv, *a, **k: opencode_preflight(
+                                           argv, web_search, agents=agents)) as bounded:
+                    with self.assertRaisesRegex(HELPER.Denied, "OpenCode"):
+                        run(HELPER.cmd_ai, ["opencode", "", "", str(web_search).lower()], b'{"query": "hello"}')
+                    self.assertEqual([call.args[0][1] for call in bounded.call_args_list],
+                                     ["--version", "debug"])
+
+    def test_opencode_reports_stream_errors_and_extracts_wrapped_json(self):
+        def fail(argv, *args, **kwargs):
+            preflight = opencode_preflight(argv, False)
+            if preflight is not None:
+                return preflight
+            kwargs["on_line"](json.dumps({"type": "error", "error": {
+                "type": "provider.no-route", "message": "Model unavailable"}}).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=fail):
+            with self.assertRaisesRegex(HELPER.Denied, "Model unavailable"):
+                run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
+        answer = {"kind": "answer", "text": "Hi", "commands": []}
+        nested = {**answer, "extra": {**answer, "text": "Nested example"}}
+        for raw in (json.dumps(answer), "```json\n" + json.dumps(answer) + "\n```",
+                    "Here you go:\n" + json.dumps(answer), json.dumps(nested)):
+            self.assertEqual(HELPER.ai_result(raw.encode(), "opencode"),
+                             {**answer, "artifacts": []})
+        broken = '{"kind": "answer", "text": "One\n\nTwo", "commands": []}'
+        self.assertEqual(HELPER.ai_result(broken.encode(), "opencode")["text"], "One\n\nTwo")
+        self.assertEqual(HELPER.ai_partial_text(broken.partition('", "commands"')[0]), "One\n\nTwo")
+        with self.assertRaises(HELPER.Denied):
+            HELPER.ai_result(broken.encode(), "codex")
+
+    def test_opencode_progress_shows_the_answer_text_and_not_its_json(self):
+        answer = json.dumps({"kind": "answer", "text": "Hello \u201cyou\u201d\nNext", "commands": []})
+        pieces = [answer[start:start + 7] for start in range(0, len(answer), 7)]
+        def stream(argv, *args, **kwargs):
+            preflight = opencode_preflight(argv, False)
+            if preflight is not None:
+                return preflight
+            for text in ["Here you go:\n", *pieces]:
+                kwargs["on_line"](json.dumps({"type": "text", "part": {"id": "p", "text": text}}).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=stream), \
+             mock.patch.object(HELPER, "emit", wraps=HELPER.emit) as emitted:
+            reply = run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
+        shown = [call.args[0]["text"] for call in emitted.call_args_list if call.args[0].get("event") == "progress"]
+        self.assertGreater(len(shown), 1)
+        self.assertEqual("".join(shown), "Hello \u201cyou\u201d\nNext")
+        self.assertEqual(reply["result"]["text"], "Hello \u201cyou\u201d\nNext")
+
+    def test_an_emoji_split_between_streamed_pieces_does_not_lose_the_answer(self):
+        def answer(text):
+            return '{"kind":"answer","text":"%s","commands":[]}' % text
+        escaped, raw = answer("Hi \\ud83d\\ude00 ok"), answer("Hi \ud83d\ude00 ok")
+        for pieces, shown in ((escaped.partition("\\ude00"), "Hi \U0001f600 ok"), (list(escaped), "Hi \U0001f600 ok"),
+                              (raw.partition("\ude00"), "Hi \U0001f600 ok"),
+                              (answer("Hi \\ud83d you").partition(" you"), "Hi \ufffd you")):
+            for provider in ("opencode", "claude"):
+                def stream(argv, *args, **kwargs):
+                    preflight = opencode_preflight(argv, False)
+                    if preflight is not None:
+                        return preflight
+                    for piece in pieces:
+                        kwargs["on_line"](json.dumps(
+                            {"type": "text", "part": {"id": "p", "text": piece}} if provider == "opencode" else
+                            {"type": "stream_event", "event": {"delta": {"type": "input_json_delta", "partial_json": piece}}}).encode())
+                    if provider == "claude":
+                        kwargs["on_line"](json.dumps({"type": "result", "result": "".join(pieces)}).encode())
+                    return b"", False, 0
+                # Real UTF-8, as in the helper's own stdout; StringIO takes anything.
+                written = io.BytesIO()
+                with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
+                     mock.patch.object(HELPER, "run_bounded", side_effect=stream), \
+                     mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b'{"query": "hello"}'))), \
+                     contextlib.redirect_stdout(io.TextIOWrapper(written, encoding="utf-8", write_through=True)):
+                    HELPER.cmd_ai([provider, "", "", "false"])
+                    lines = [json.loads(line) for line in written.getvalue().decode().splitlines()]
+                self.assertEqual("".join(line["text"] for line in lines if line["event"] == "progress"), shown)
+                self.assertEqual(lines[-1]["result"]["text"], shown)
+
     def test_ai_only_returns_bounded_suggestions(self):
         result = {"kind": "command", "text": "Run this yourself.",
                   "commands": [{"command": "scp ~/Downloads/photo.png host:/tmp/",
                                 "explanation": "Copy the photo"}]}
-        for provider in ("claude", "codex"):
+        for provider in ("claude", "codex", "opencode"):
             events = ([{"type": "stream_event", "event": {"delta": {"type": "thinking_delta", "thinking": "Checking…"}}},
                        {"type": "result", "structured_output": result}]
                       if provider == "claude" else
                       [{"type": "item.completed", "item": {"type": "reasoning", "text": "Checking…"}},
-                       {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(result)}}])
-            def fake_run(*args, **kwargs):
+                       {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(result)}}]
+                      if provider == "codex" else
+                      [{"type": "step_start"}, {"type": "text", "part": {"type": "text", "id": "part-1", "text": json.dumps(result)}}])
+            def fake_run(argv, *args, **kwargs):
+                preflight = opencode_preflight(argv, True)
+                if preflight is not None:
+                    return preflight
                 for event in events:
                     kwargs["on_line"](json.dumps(event).encode())
                 return b"", False, 0
+            effort = "high"
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run) as bounded:
-                reply = run(HELPER.cmd_ai, [provider, "test-model", "high", "true"], b'{"query": "show me an scp command"}')
+                reply = run(HELPER.cmd_ai, [provider, "test-model", effort, "true"], b'{"query": "show me an scp command"}')
             self.assertEqual(reply["result"], {**result, "artifacts": []})
             argv, cap, deadline, prompt = bounded.call_args.args
-            self.assertEqual(argv[0], provider)
+            self.assertEqual(argv[0], "/usr/bin/agent" if provider == "opencode" else provider)
             self.assertIn(b"Never execute commands", prompt)
             self.assertIn(b"User request: show me an scp command", prompt)
             self.assertIn(b"Response language:", prompt)
@@ -551,14 +808,24 @@ class HelperTests(unittest.TestCase):
                               argv[argv.index("--append-system-prompt") + 1])
                 self.assertIn("--allowedTools", argv)
                 self.assertEqual(argv[argv.index("--effort") + 1], "high")
-            else:
+            elif provider == "codex":
                 self.assertIn("read-only", argv)
                 self.assertIn("shell_tool", argv)
                 self.assertIn('model_reasoning_effort="high"', argv)
                 self.assertIn('web_search="live"', argv)
-            self.assertEqual(argv[argv.index("--model") + 1], "test-model")
+            else:
+                self.assertIn("--standalone", argv)
+                self.assertIn("--archived", argv)
+                self.assertEqual(argv[argv.index("--agent") + 1], "spotlight")
+                self.assertEqual(argv[argv.index("--format") + 1], "json")
+                self.assertNotIn("--effort", argv)
+                self.assertIn(b"Return one valid JSON object", prompt)
+            self.assertEqual(argv[argv.index("--model") + 1],
+                             "test-model#high" if provider == "opencode" else "test-model")
         for args in (["claude", "-evil", "high", "false"], ["claude", "opus", "ultra", "false"],
-                     ["codex", "gpt-6-sol", "bogus", "false"], ["claude", "", "", "yes"]):
+                     ["codex", "gpt-6-sol", "bogus", "false"], ["claude", "", "", "yes"],
+                     ["opencode", "", "high", "false"], ["opencode", "opencode/model", "high#x", "false"],
+                     ["opencode", "opencode/model", "-x", "false"]):
             with self.assertRaises(HELPER.Denied):
                 run(HELPER.cmd_ai, args, b"test")
         for command in ("echo ok\nrm -rf ~", "echo \x1b[5n", "echo \u202eevil", "", "x" * 2049):
@@ -640,7 +907,11 @@ class HelperTests(unittest.TestCase):
                        "date": date.today().isoformat(), "summary": "Sunny", "temperatureC": None,
                        "lowC": 9, "highC": 26, "rainPercent": None}]}
         answer = {"kind": "answer", "text": "Sunny today.", "commands": [], "weather": weather}
-        def fake_run(command, size, deadline, prompt, **kwargs):
+        def fake_run(command, *args, **kwargs):
+            preflight = opencode_preflight(command, True)
+            if preflight is not None:
+                return preflight
+            prompt = args[2]
             self.assertIn(b'"Tokyo"', prompt)
             self.assertIn(b"WEATHER REQUEST", prompt)
             self.assertIn(b"required weather field", prompt)
@@ -651,17 +922,183 @@ class HelperTests(unittest.TestCase):
                 self.assertTrue(command[command.index("--output-schema") + 1]
                                 .endswith("ai-weather-result.schema.json"))
                 event = {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(answer)}}
-            else:
+            elif command[0] == "claude":
                 self.assertIn('"weather"', command[command.index("--json-schema") + 1])
                 event = {"type": "result", "structured_output": answer}
+            else:
+                self.assertIn("--agent", command)
+                event = {"type": "text", "part": {"type": "text", "id": "part-1",
+                                                        "text": json.dumps(answer)}}
             kwargs["on_line"](json.dumps(event).encode())
             return b"", False, 0
-        for provider in ("codex", "claude"):
+        for provider in ("codex", "claude", "opencode"):
             with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
                  mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
                 reply = run(HELPER.cmd_ai, [provider, "", "", "true", "true"],
                              b'{"query": "weather today", "weatherLocation": "Tokyo"}')
             self.assertEqual(reply["result"]["artifacts"][0]["variant"], "forecast")
+
+    def ask(self, provider, weather, answer, query="weather in paris france"):
+        """The result for a model's answer, and the prompt and arguments it was sent."""
+        sent = []
+        def fake_run(command, *args, **kwargs):
+            preflight = opencode_preflight(command, True)
+            if preflight is not None:
+                return preflight
+            sent.append((command, args[2].decode()))
+            reply = answer(sent[0][1]) if callable(answer) else answer
+            text = json.dumps(reply)
+            event = {"claude": {"type": "result", "structured_output": reply},
+                     "codex": {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+                     "opencode": {"type": "text", "part": {"type": "text", "id": "p", "text": text}}}[provider]
+            kwargs["on_line"](json.dumps(event).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/agent"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
+            reply = run(HELPER.cmd_ai, [provider, "", "", "true", weather], json.dumps({"query": query}).encode())
+        (command, prompt), = sent
+        return reply["result"], re.sub(r"(UTC date and time: )\S+", r"\1NOW", prompt), command
+
+    def test_opencode_is_sent_the_result_schema_and_the_other_prompts_are_not(self):
+        answer = {"kind": "answer", "text": "ok", "commands": []}
+        for weather, name in (("true", "ai-weather-result"), ("false", "ai-result")):
+            schema = json.loads((ROOT / "resources" / (name + ".schema.json")).read_text())
+            shape = HELPER.schema_shape(schema)
+            _, claude, command = self.ask("claude", weather, answer)
+            self.assertEqual(json.loads(command[command.index("--json-schema") + 1]), schema)
+            _, codex, command = self.ask("codex", weather, answer)
+            self.assertIn("--output-schema", command)
+            _, opencode, command = self.ask("opencode", weather, answer)
+            # Only the tail differs, and it stays off the command line.
+            self.assertEqual(claude, codex)
+            self.assertEqual(opencode, claude + "\n\n" + HELPER.ANSWER_SHAPE_RULE + shape)
+            self.assertNotIn(shape, " ".join(command))
+            self.assertLess(len(shape), len(json.dumps(schema, separators=(",", ":"))) / 3)
+
+    def test_the_shape_sent_to_opencode_keeps_every_field_choice_and_limit(self):
+        def check(node, shape):
+            # A keyword the shape cannot express must not vanish unnoticed.
+            self.assertLessEqual(set(node), {"type", "enum", "anyOf", "properties", "required", "additionalProperties",
+                                             "items", "minItems", "maxItems", "maxLength", "minimum", "maximum"})
+            own = HELPER.schema_shape(node)
+            self.assertIn(own, shape)
+            for choice in node.get("enum", []):
+                self.assertIn(json.dumps(choice), own)
+            for limit in ("minItems", "maxItems", "maxLength", "minimum", "maximum"):
+                if limit in node:
+                    self.assertRegex(own, r"[(\- ]%d[)-]" % node[limit])
+            for name in node.get("required", []):
+                self.assertRegex(own, r"[{,]%s:" % name)
+            for name, child in node.get("properties", {}).items():
+                if name not in node["required"]:
+                    self.assertRegex(own, r"[{,]%s\?:" % name)
+                check(child, own)
+            for child in node.get("anyOf", []) + ([node["items"]] if "items" in node else []):
+                check(child, own)
+
+        cards = {}
+        for name in ("ai-weather-result", "ai-result"):
+            schema = json.loads((ROOT / "resources" / (name + ".schema.json")).read_text())
+            check(schema, HELPER.schema_shape(schema))
+            properties = schema["properties"]
+            for card in properties["weather" if "weather" in properties else "artifacts"].get("items", properties.get("weather"))["anyOf"]:
+                cards[card["properties"]["type"]["enum"][0]] = HELPER.schema_shape(card)
+        # Every card Spotlight can show is described to the model.
+        self.assertEqual(set(cards) - {"unavailable"}, set(HELPER.ARTIFACT_VALIDATORS))
+        self.assertEqual(cards["map"], '{type:"map",title:string(max 120),latitude:number,longitude:number,zoom:integer}')
+        self.assertEqual(cards["weather"], '{type:"weather",variant:"current"|"rain"|"forecast",location:string(max 120),'
+                         'sourceUrl:string(max 2048),days:[{date:string,summary:string(max 100),temperatureC:number|null,'
+                         'lowC:number|null,highC:number|null,rainPercent:number|null}](1-7)}')
+
+    def test_a_model_that_follows_the_prompt_gets_its_forecast_shown(self):
+        from datetime import date, timedelta
+        known = {"type": "weather", "variant": "forecast", "location": "Paris, France",
+                 "sourceUrl": "https://www.yr.no/en/forecast/daily-table/2-2988507/France/Paris"}
+        days = [{"date": (date.today() + timedelta(days=number)).isoformat(), "highC": 10, "lowC": 8,
+                 "summary": "Cloudy throughout; dry with a moderate breeze."} for number in range(5)]
+        # What a model made up while it was only told the names of the top-level keys.
+        own = {"type": "forecast", "place": known["location"], "sourceUrl": known["sourceUrl"], "days": days}
+        def follow(prompt):
+            shape = re.search(r'weather:\{type:"weather",(.*?),days:\[\{(.*?)\}\]', prompt)
+            if not shape:
+                return own
+            fields, day_fields = (re.findall(r"(\w+):", part) for part in shape.groups())
+            return {"type": "weather", **{name: known[name] for name in fields},
+                    "days": [{name: day.get(name) for name in day_fields} for day in days]}
+        answer = {"kind": "answer", "text": "Cloudy in Paris.", "commands": []}
+        result, _, _ = self.ask("opencode", "true", lambda prompt: {**answer, "weather": follow(prompt)})
+        card, = result["artifacts"]
+        self.assertEqual((card["variant"], card.get("location"), len(card["days"])), ("forecast", "Paris, France", 5))
+        self.assertEqual((card["days"][0]["highC"], card["days"][0]["lowC"]), (10, 8))
+        result, _, _ = self.ask("opencode", "true", {**answer, "weather": own})
+        self.assertEqual(result["text"], "Cloudy in Paris.")
+        self.assertEqual(result["artifacts"][0]["variant"], "unavailable")
+
+    def test_the_prompt_allows_an_empty_string_exactly_where_a_card_does(self):
+        from datetime import date
+        samples = {"hex": "#112233", "date": date.today().isoformat(), "sourceUrl": "https://example.org/a",
+                   "imageUrl": "https://example.org/b"}
+        def sample(node, name=""):
+            """The smallest value the schema allows, and the limited strings in it by path."""
+            if "anyOf" in node:
+                return sample(node["anyOf"][-1], name)
+            if "enum" in node:
+                return node["enum"][0], []
+            if node["type"] == "object":
+                value, strings = {}, []
+                for key, child in node["properties"].items():
+                    value[key], inner = sample(child, key)
+                    strings += [(value, key, key)] if "maxLength" in child else [
+                        (holder, field, key + "." + path) for holder, field, path in inner]
+                return value, strings
+            if node["type"] == "array":
+                items = [sample(node["items"], name) for _ in range(node.get("minItems") or 1)]
+                value, strings = [item for item, _ in items], items[0][1]
+                if "maxLength" in node["items"]:
+                    strings = [(value, 0, "0")]
+                return value, strings
+            kind = node["type"] if isinstance(node["type"], str) else "number"
+            return {"string": samples.get(name, "x"), "number": 1, "integer": 2, "boolean": False, "null": None}[kind], []
+
+        refused, allowed = 0, set()
+        for schema_name, name in (("ai-weather-result", "weather"), ("ai-result", "artifacts")):
+            schema = json.loads((ROOT / "resources" / (schema_name + ".schema.json")).read_text())["properties"][name]
+            for node in schema.get("items", schema)["anyOf"]:
+                card, strings = sample(node)
+                if card["type"] == "unavailable":
+                    continue
+                if card["type"] == "chart":
+                    card["series"][0]["values"] = [1, 2]
+                if card["type"] == "diagram":
+                    card["nodes"][1].update(id="y", row=1)
+                    card["edges"][0]["to"] = "y"
+                validate = HELPER.ARTIFACT_VALIDATORS[card["type"]]
+                validate(card)
+                for holder, field, path in strings:
+                    kept, holder[field] = holder[field], ""
+                    try:
+                        validate(card)
+                        allowed.add(card["type"] + "." + path)
+                    except ValueError:
+                        refused += 1
+                    holder[field] = kept
+        _, prompt, _ = self.ask("opencode", "false", {"kind": "answer", "text": "ok", "commands": []})
+        said = {"chart.unit": "Leave a string empty only where the instructions above allow it, or for a chart without a unit",
+                "chart.sourceUrl": "sourceUrl (HTTPS or an empty string)",
+                "comparison.options.sourceUrl": "sourceUrl (HTTPS or empty for conceptual comparisons)",
+                "timeline.entries.sourceUrl": "status (planned, current or done) and sourceUrl (HTTPS or empty)",
+                "diagram.sourceUrl": "include a diagram artifact with title, note, sourceUrl (HTTPS or empty)",
+                "diagram.edges.label": "short label (up to 40 characters, or empty)",
+                "checklist.sourceUrl": "note (up to 240 characters), sourceUrl (HTTPS or empty), and 1\u201312 items",
+                "places.places.ratingSource": "ratingSource (up to 60, empty when rating is null)",
+                "places.places.sourceUrl": "empty when rating is null) and sourceUrl (HTTPS or empty)",
+                "diff.files.before": "Empty before is a new file", "diff.files.after": "empty after removes its contents"}
+        self.assertEqual(allowed, set(said))
+        self.assertGreater(refused, 50)
+        for phrase in said.values():
+            self.assertIn(phrase, prompt)
+        self.assertIn("string(max 9) has at most 9 characters", prompt)
+        self.assertNotRegex(prompt, r"string\(\d")
 
     def test_ai_model_catalogs_follow_local_cli_options(self):
         with tempfile.TemporaryDirectory() as home:
@@ -677,12 +1114,88 @@ class HelperTests(unittest.TestCase):
                 {"id": "claude-opus-5-5", "name": "Opus 5.5",
                  "thinking": {"effort_options": [{"id": "medium"}, {"id": "max"}]}},
                 {"id": "-bad", "name": "Bad"}]}}}))
-            with mock.patch.dict(os.environ, {"HOME": home}):
+            with mock.patch.dict(os.environ, {"HOME": home}), \
+                 mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+                 mock.patch.object(HELPER, "run_bounded",
+                                   return_value=(b"opencode/model\nopencode/other\n-bad\n", False, 0)) as bounded:
                 catalogs = HELPER.ai_catalogs()
+                # Opening settings must stay local; the OpenCode CLI runs only
+                # when the picker explicitly asks for that provider.
+                bounded.assert_not_called()
         self.assertEqual(catalogs["codex"], [
             {"id": "gpt-6-sol", "name": "GPT-6 Sol", "efforts": ["low", "ultra"]}])
         self.assertEqual(catalogs["claude"], [
             {"id": "claude-opus-5-5", "name": "Opus 5.5", "efforts": ["medium", "max"]}])
+        self.assertEqual(catalogs["opencode"], [])
+
+    def test_ai_models_command_fetches_only_the_requested_provider(self):
+        cli = b"opencode/model\nopencode/other\nopencode/model\nnoise\n-bad\n"
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded", return_value=(cli, False, 0)) as bounded:
+            reply = run(HELPER.cmd_ai_models, ["opencode"])
+        self.assertEqual(reply["provider"], "opencode")
+        self.assertEqual(reply["models"], [
+            {"id": "opencode/model", "name": "opencode/model", "efforts": []},
+            {"id": "opencode/other", "name": "opencode/other", "efforts": []}])
+        # The private server gave no answer, so the plain list stands in.
+        self.assertEqual([call.args[0][1] for call in bounded.call_args_list], ["serve", "models"])
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded", return_value=(cli, True, 0)):
+            self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])
+        # One signed-in account lists more than 30 models before `opencode/`.
+        many = b"".join(b"account/model-%d\n" % number for number in range(85)) + b"opencode/last\n"
+        for cli, count, last in ((many, 86, "opencode/last"),
+                                 (b"".join(b"a/%d\n" % number for number in range(600)), 500, "a/499")):
+            with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+                 mock.patch.object(HELPER, "run_bounded", return_value=(cli, False, 0)):
+                models = run(HELPER.cmd_ai_models, ["opencode"])["models"]
+            self.assertEqual((len(models), models[-1]["id"]), (count, last))
+        with mock.patch.object(HELPER.shutil, "which", return_value=None), \
+             mock.patch.object(HELPER, "run_bounded") as bounded:
+            self.assertEqual(run(HELPER.cmd_ai_models, ["opencode"])["models"], [])
+            bounded.assert_not_called()
+
+    def test_long_opencode_ids_keep_the_part_that_tells_them_apart(self):
+        names = ["provider/" + "m" * 183, "provider/" + "m" * 182 + "x"]
+        entries = HELPER.catalog_entries([(name, name, []) for name in names], provider="opencode")
+        self.assertEqual([entry["name"] for entry in entries], names)
+        self.assertEqual(len(HELPER.catalog_entries([("id", names[0], [])])[0]["name"]), 80)
+
+    def test_opencode_efforts_come_from_a_private_server_once_it_has_loaded(self):
+        server = r"""#!/usr/bin/env python3
+import base64, http.server, json, os, sys
+assert sys.argv[1:] == ["serve", "--hostname", "127.0.0.1", "--port", "0"]
+login = "Basic " + base64.b64encode(("opencode:" + os.environ["OPENCODE_PASSWORD"]).encode()).decode()
+asked = []
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.headers["Authorization"] == login
+        asked.append(self.path)
+        ready = asked.count("/api/plugin") > 2
+        data = [] if not ready else [{"id": "p"}] if self.path == "/api/plugin" else [
+            {"providerID": "go", "id": "deep/seek", "variants": [{"id": "low"}, {"id": "max"}, {"id": "bad id"}, 5]},
+            {"providerID": "go", "id": "plain", "variants": []}]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"data": data}).encode())
+    def log_message(self, *args): pass
+httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+open("pid", "w").write(str(os.getpid()))
+print("server listening on http://127.0.0.1:%d" % httpd.server_port, flush=True)
+httpd.serve_forever()
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "opencode"
+            executable.write_text(server)
+            executable.chmod(0o755)
+            with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1"}):
+                found = HELPER.opencode_efforts(str(executable), directory, dict(os.environ))
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((Path(directory) / "pid").read_text()), 0)
+        self.assertEqual(HELPER.catalog_entries(
+            [(model, model, efforts) for model, efforts in found.items()], provider="opencode"), [
+                {"id": "go/deep/seek", "name": "go/deep/seek", "efforts": ["low", "max"]},
+                {"id": "go/plain", "name": "go/plain", "efforts": []}])
 
     def test_bounded_deadline_includes_stalled_stdin(self):
         started = time.monotonic()
@@ -723,6 +1236,32 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(HELPER.ai_stream_event(seen[1], "claude")[1]["text"], "Done")
         codex = b'{"type":"item.completed","item":{"type":"reasoning","text":"Inspecting"}}'
         self.assertEqual(HELPER.ai_stream_event(codex, "codex"), ("Inspecting", None))
+        opencode = b'{"type":"text","part":{"type":"text","id":"part-1","text":"Done"}}'
+        self.assertEqual(HELPER.ai_opencode_event(opencode), (("part-1", "Done"), ""))
+        self.assertEqual(HELPER.ai_opencode_event(b'{"type":"text"}'), (None, ""))
+        error = b'{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable"}}'
+        self.assertEqual(HELPER.ai_opencode_event(error), (None, "Model unavailable"))
+        self.assertEqual(HELPER.ai_opencode_event(b'{"type":"error"}'),
+                         (None, "the OpenCode run reported an error"))
+
+    def test_opencode_reassembles_a_json_answer_split_across_events(self):
+        answer = {"kind": "answer", "text": "Split answer", "commands": []}
+        payload = json.dumps(answer)
+        split = payload.index("Split") + 2
+        events = [{"type": "text", "part": {"id": part_id, "text": text}}
+                  for part_id, text in (("answer", payload[:split]), ("other", "\n"),
+                                        ("answer", payload[split:]))]
+        def fake_run(argv, *args, **kwargs):
+            preflight = opencode_preflight(argv, False)
+            if preflight is not None:
+                return preflight
+            for event in events:
+                kwargs["on_line"](json.dumps(event).encode())
+            return b"", False, 0
+        with mock.patch.object(HELPER.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(HELPER, "run_bounded", side_effect=fake_run):
+            reply = run(HELPER.cmd_ai, ["opencode", "", "", "false"], b'{"query": "hello"}')
+        self.assertEqual(reply["result"], {**answer, "artifacts": []})
 
     def test_settings_are_private_by_default_and_bounded(self):
         defaults = HELPER.normalize_settings({})
@@ -744,6 +1283,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(HELPER.normalize_settings({"aiEnabled": True, "aiProvider": "codex"})["aiProvider"], "codex")
         self.assertEqual(HELPER.normalize_settings({"aiModel": "gpt-6-sol", "aiEffort": "high"})["aiEffort"], "high")
         self.assertEqual(HELPER.normalize_settings({"aiProvider": "claude", "aiEffort": "ultra"})["aiEffort"], "")
+        for effort, kept in (("high", "high"), ("none", "none"), ("deep", "deep"), ("a#b", ""), ("x y", "")):
+            self.assertEqual(HELPER.normalize_settings({"aiProvider": "opencode", "aiEffort": effort})["aiEffort"], kept)
         self.assertEqual(HELPER.normalize_settings({"aiModel": "-evil", "aiEffort": []})["aiModel"], "")
         self.assertFalse(HELPER.normalize_settings({"aiEnabled": "yes"})["aiEnabled"])
         self.assertFalse(defaults["webSuggestions"])
@@ -1345,6 +1886,25 @@ def run(handler, argv=None, stdin=b""):
         with contextlib.redirect_stdout(buf):
             handler(argv) if argv is not None else handler()
     return json.loads(buf.getvalue().splitlines()[-1])
+
+
+def opencode_agents(web_search, extra_rules=()):
+    """A `debug agents` reply that carries Spotlight's expected policy."""
+    rules = [*HELPER.opencode_permissions(web_search), *extra_rules]
+    return json.dumps([{
+        "id": "spotlight", "mode": "primary", "steps": 8, "permissions": rules,
+        "system": "Return only the requested JSON result. Do not use tools unless allowed.",
+        "request": {"settings": {}, "headers": {}, "body": {}},
+    }]).encode()
+
+
+def opencode_preflight(argv, web_search, version=b"opencode v2.3.2\n", agents=None):
+    """Handle the two preflight calls, or return None for the real run."""
+    if argv[1:] == ["--version"]:
+        return version, False, 0
+    if argv[1:4] == ["debug", "agents", "--standalone"]:
+        return (agents if agents is not None else opencode_agents(web_search)), False, 0
+    return None
 
 
 def read_until(proc, marker, timeout=5):

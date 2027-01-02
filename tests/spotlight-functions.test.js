@@ -113,8 +113,8 @@ test("window rows fall back to the app id for a title and keep the toplevel hand
 })
 
 test("numeric settings are clamped, and a non-number keeps the default", () => {
-  const root = load({ Util, Web: { canonicalEngine: key => key || "g" }, Currency: { defaultCode: code => code || "" } },
-    { opened: false, settings: { aiEnabled: false }, maxHelperPayloadChars: 524288, maxGlobalResults: 50, maxAppRows: 24 })
+  const root = load({ Util, Web: { canonicalEngine: key => key || "g" }, Currency: { defaultCode: code => code || "" },
+    AiOptions: require("../lib/AiOptions.js") }, { opened: false, settings: { aiEnabled: false }, maxHelperPayloadChars: 524288, maxGlobalResults: 50, maxAppRows: 24 })
   const numbers = settings => [settings.maxResults, settings.maxApps, settings.maxSuggestions,
     settings.verticalPosition, settings.horizontalPosition, settings.cardOpacity]
   root.loadSettings(JSON.stringify({ ok: true, settings: { maxResults: 100, maxApps: 1, maxSuggestions: 9,

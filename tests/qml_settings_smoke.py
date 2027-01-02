@@ -10,6 +10,7 @@ glass_background = next(line for line in (ROOT / "Spotlight.qml").read_text().sp
 with tempfile.TemporaryDirectory(prefix="spotlight-settings-") as directory:
     directory = Path(directory)
     (directory / "Commons").symlink_to("/usr/share/omarchy/shell/Commons")
+    (directory / "Ui").symlink_to("/usr/share/omarchy/shell/Ui")
     (directory / "ui").symlink_to(ROOT / "ui")
     (directory / "lib").symlink_to(ROOT / "lib")
     (directory / "shell.qml").write_text('''import Quickshell
@@ -21,6 +22,7 @@ import "ui/panels"
 ShellRoot {
   id: root
   property alias settings: settingsPanel
+  property var modelRequests: []
 ''' + glass_background + '''
   function find(item, predicate) {
     if (predicate(item)) return item
@@ -50,9 +52,15 @@ ShellRoot {
       availableHeight: 540
       surface: root.glassBackground
       settings: ({ searchEngine: "g", maxResults: 20, maxApps: 8, maxSuggestions: 4, verticalPosition: 50, horizontalPosition: 50, cardOpacity: 0.60, aiEnabled: true, aiWebSearch: true, aiProvider: "claude", aiModel: "old", aiEffort: "high" })
+      aiModels: ({ claude: [], codex: [], opencode: [{ id: "new", name: "<b>New</b>", efforts: [] }] })
+      onAiModelsRequested: function(provider) { root.modelRequests.push(provider) }
       onChanged: function(patch) { settingsPanel.pendingSettings = Object.assign({}, settingsPanel.pendingSettings, patch) }
     }
-    SetupTour { id: tour; x: 750 }
+    SetupTour {
+      id: tour; x: 750
+      aiModels: settingsPanel.aiModels
+      onAiModelsRequested: function(provider) { root.modelRequests.push(provider) }
+    }
     Timer {
       property int phase: 0
       interval: 300; running: true; repeat: true
@@ -151,6 +159,7 @@ ShellRoot {
           if (!settings.draft.reduceMotion || !motion.checked) throw new Error("Reduce motion did not persist")
           settings.showTab("ai")
           tour.start(settings.settings, 3, false)
+          if (root.modelRequests.length) throw new Error("The OpenCode catalog loaded with another provider selected")
           for (var panel of [settings, tour]) {
             var web = root.find(panel, function(item) { return item.title === "AI web search" })
             if (!web || !web.checked) throw new Error("Saved web search is not checked")
@@ -161,10 +170,17 @@ ShellRoot {
             provider.changed("codex")
             if (panel.draft.aiProvider !== "codex" || panel.draft.aiModel !== "" || panel.draft.aiEffort !== "")
               throw new Error("Provider switch did not reset model and effort")
+            root.modelRequests = []
+            provider.changed("opencode")
+            if (root.modelRequests.join() !== "opencode") throw new Error("Selecting OpenCode did not load its catalog once")
+            if (panel.draft.aiProvider !== "opencode" || panel.draft.aiModel !== "" || panel.draft.aiEffort !== "")
+              throw new Error("OpenCode switch did not reset model and effort")
             if (panel === tour) tour.draft = Object.assign({}, tour.draft, { aiEffort: "high" })
             else settings.pendingSettings = Object.assign({}, settings.pendingSettings, { aiEffort: "high" })
             var modelRow = root.find(panel, function(item) { return item.title === "AI model" })
             root.find(modelRow, function(item) { return typeof item.currentLabel === "function" }).changed("new")
+            if (!root.find(modelRow, function(item) { return item.text === "<b>New</b>" && item.textFormat === Text.PlainText }))
+              throw new Error("Model name from the CLI is not shown as plain text")
             if (panel.draft.aiModel !== "new" || panel.draft.aiEffort !== "")
               throw new Error("Model switch did not reset effort")
           }
