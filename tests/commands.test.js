@@ -82,7 +82,7 @@ test("QML discovers plugins and dispatches plugin and appearance actions through
     shell: { summon: () => assert.fail("scoped summon used"),
       toggle: () => assert.fail("scoped toggle used") },
     pluginId: "io.github.maajix.spotlight", opened: true,
-    pluginCommands: [{ id: "old.plugin" }], menuCommands: [],
+    pluginCommands: [{ id: "old.plugin" }], menuCommands: [], curatedCommands: Commands.commands(),
     maxHelperPayloadChars: 524288, maxAppCandidates: 512, usage: {},
     helperArgv: args => ["python3", "/helper"].concat(args),
     rebuild: () => { rebuilds++ }, row: r => r,
@@ -91,7 +91,7 @@ test("QML discovers plugins and dispatches plugin and appearance actions through
   const context = vm.createContext({ root, pluginsProc, pluginSummonProc, Commands,
     Fuzzy: require("../lib/Fuzzy.js"), Frecency: require("../lib/Frecency.js"),
     Query: require("../lib/Query.js"), Util: { execArgv: argv => { executed = Array.from(argv) } } })
-  for (const name of ["helperReply", "refreshPluginCommands", "loadPluginCommands", "commandRows", "activate"]) {
+  for (const name of ["helperReply", "refreshPluginCommands", "loadPluginCommands", "commandMatch", "commandRows", "activate"]) {
     const source = qml.match(new RegExp("  function " + name + "\\([^]*?\n  \\}"))[0]
     vm.runInContext(source, context)
     root[name] = context[name]
@@ -175,6 +175,11 @@ test("one list decides which rows take a second Enter", () => {
     ["menu:custom.steam", ["omarchy-remove-gaming-steam"], true],
     ["menu:custom.vim", "omarchy pkg drop vim", true],
     ["menu:custom.pick", "omarchy pkg install", false],
+    // Pickers on their own; with an argument they delete it without asking.
+    ["menu:remove.theme", ["omarchy-theme-remove"], false],
+    ["menu:remove.theme", "omarchy-theme-remove tokyo-night", true],
+    ["menu:custom.theme", "omarchy theme remove tokyo-night", true],
+    ["menu:custom.theme", "omarchy-theme-remove; true", false],
     ["menu:custom.lock", "omarchy system lock", false],
     ["menu:custom.channel", "omarchy channel current", false],
     ["menu:custom.mine", "my-omarchy-remove-things", false],

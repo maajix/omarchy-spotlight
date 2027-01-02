@@ -73,7 +73,7 @@ function spotlight(state = {}) {
   const root = Object.assign({
     opened: true, query: "", rows: [], usage: Frecency.emptyStore(), settings: { maxApps: 8, maxResults: 20 },
     appLibrary: null, appHides: Apps.hiddenMap([]), pluginId: "spotlight", helper: "/helper", shell: {},
-    menuItems: [], menuCommands: [], menuReply: "", menuFailed: false, pluginCommands: [], toggleStates: {},
+    menuItems: [], menuCommands: [], curatedCommands: Commands.commands(), menuReply: "", menuFailed: false, pluginCommands: [], toggleStates: {},
     openedInMenu: false, navigatingResults: false, armedKey: "", pinnedKey: "", selectedIndex: 0,
     folderStack: [], folderRows: [], folderPath: "",
     suggestionRows: [], fileRows: [], clipboardRows: [], maxAppRows: 24, maxAppCandidates: 512,
@@ -192,6 +192,36 @@ test("ordinary search launches an installed app before its install and remove ro
   assert.ok(type("menu").includes("view:menu"))
 })
 
+test("the menu never takes Enter from the command a word already stood for", () => {
+  const { root, type } = spotlight()
+  root.loadMenuCommands(JSON.stringify({ ok: true, items: [...items,
+    { id: "system.firmware", parent: "system", title: "Reboot to BIOS", subtitle: "System", argv: ["omarchy-system", "firmware"] },
+    { id: "system.about", parent: "system", title: "About", subtitle: "System", argv: ["omarchy-launch-about"] },
+    { id: "branding", parent: "root", title: "Branding", menu: "branding" },
+    { id: "branding.about", parent: "branding", title: "About", subtitle: "Branding", menu: "branding.about" },
+    { id: "branding.saver", parent: "branding", title: "Screensaver", subtitle: "Branding", menu: "branding.saver" },
+    { id: "setup.edition", parent: "setup", title: "Edition", subtitle: "Setup", keywords: "keys", menu: "setup.edition" },
+    { id: "install.perplexity", parent: "install", title: "Perplexity", subtitle: "Install", argv: ["omarchy-install-perplexity"] }] }))
+  const target = query => { type(query); return root.rows[root.targetIndex()].key }
+  for (const [query, key] of [["reboot", "ses.reboot"], ["rebo", "ses.reboot"], ["action: reboot", "ses.reboot"],
+    ["about", "run.about"], ["screensaver", "run.saver"], ["keys", "keys"], ["exit", "ses.logout"]])
+    assert.equal(target(query), "cmd:" + key, query)
+  // By its own name each of them still wins.
+  assert.equal(target("reboot to"), "cmd:menu:system.firmware")
+  assert.equal(target("perplexity"), "cmd:menu:install.perplexity")
+})
+
+test("software installed from here leaves the idle list", () => {
+  const { root } = spotlight()
+  const learned = Frecency.hasItem
+  Frecency.hasItem = () => true
+  try {
+    const keys = Array.from(root.commandRows("", true, true), r => r.key)
+    assert.ok(keys.includes("cmd:menu:install.browser.firefox"))
+    assert.ok(!keys.includes("cmd:menu:install.browser.chrome"), "already installed, so there is nothing to run")
+  } finally { Frecency.hasItem = learned }
+})
+
 test("install and remove rows leave room for other sources in a mixed list", () => {
   const { root, type } = spotlight()
   const many = Array.from({ length: 30 }, (_, i) => ({ id: "install.x" + i, parent: "install", title: "Zed " + i, argv: ["omarchy-x" + i] }))
@@ -289,6 +319,9 @@ test("a failed read keeps the last menu; without one the real menu is offered", 
   root.loadMenuCommands('{"ok":false,"error":"offline"}')
   assert.equal(root.menuItems.length, items.length)
   root.menuItems = []
+  // A helper that never started says nothing at all.
+  Object.assign(root, { menuReply: "", menuFailed: false })
+  root.loadMenuCommands("")
   assert.deepEqual(type("menu:"), ["menu.status", "menu.real"])
   enter("Open the Omarchy menu itself")
   assert.deepEqual(Array.from(context.pluginSummonProc.command), ["python3", "/helper", "summon-plugin", "omarchy.menu"])

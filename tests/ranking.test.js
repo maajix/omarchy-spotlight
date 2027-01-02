@@ -125,7 +125,7 @@ function searchWithBang(query, appTitle) {
     Util: { clamp: (value, min, max) => Math.max(min, Math.min(max, value)) },
     displayModel: { clear() {}, append() {} }, pointerGate: { reset() {} }, Qt: { callLater() {} }
   })
-  for (const name of ["row", "helperReply", "loadMenuCommands", "appRows", "commandRows", "bangRows", "webFallbackRows",
+  for (const name of ["row", "helperReply", "loadMenuCommands", "appRows", "commandMatch", "commandRows", "bangRows", "webFallbackRows",
     "viewCompletionRows", "suggestionResultRows", "globallyRank", "resultSection", "firstSelectableIndex",
     "rebuild", "indexOfKey", "targetIndex", "activateSelection"]) {
     vm.runInContext(qml.match(new RegExp("  function " + name + "\\([^]*?\n  \\}"))[0], context)

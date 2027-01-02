@@ -310,6 +310,7 @@ Item {
   // items; menuCommands is the same tree for ordinary search.
   property var menuItems: []
   property var menuCommands: []
+  property var curatedCommands: Commands.commands()
   property string menuReply: ""
   property bool menuFailed: false
   // Opened on the menu by a shortcut, where Esc closes as in the real one.
@@ -616,7 +617,7 @@ Item {
   }
 
   function loadMenuCommands(raw) {
-    if (raw === root.menuReply) return
+    if (raw && raw === root.menuReply) return
     var reply = root.helperReply(raw)
     root.menuFailed = !reply || !Array.isArray(reply.items) || !reply.items.length
     if (!root.menuFailed) {
@@ -624,11 +625,12 @@ Item {
       var catalogue = Commands.commands()
       for (var k = 0; k < catalogue.length; k++) {
         var id = Commands.argvId(catalogue[k].argv)
-        if (id) known[id] = true
+        if (id) known[id] = catalogue[k].key
       }
       root.menuReply = raw
       root.menuItems = reply.items
       root.menuCommands = Menu.commands(reply.items, known, Commands.argvId)
+      root.curatedCommands = Menu.curated(catalogue, reply.items, known, Commands.argvId)
     }
     if (root.opened) root.rebuild()
   }
@@ -1376,11 +1378,19 @@ Item {
     return out
   }
 
+  // A package whose name only contains the query ("exit" in Perplexity) stays
+  // behind a command that has it as a keyword.
+  function commandMatch(c, q) {
+    var matched = Fuzzy.match(c, q)
+    if (c.packages && matched.tier === "substring") return Fuzzy.MATCH_METADATA - 1
+    return Math.max(matched.score, c.alias ? Fuzzy.score({ title: c.alias }, q) : 0)
+  }
+
   function commandRows(q, actionsOnly, learnedOnly) {
-    var catalogue = Commands.commands().concat(Commands.quicklinks()).concat(root.menuCommands).concat(root.pluginCommands)
+    var catalogue = root.curatedCommands.concat(Commands.quicklinks()).concat(root.menuCommands).concat(root.pluginCommands)
     if (actionsOnly) catalogue = catalogue.filter(function(c) { return c.kind !== "url" })
     if (learnedOnly) catalogue = catalogue.filter(function(c) {
-      return c.kind !== "url" && Frecency.hasItem(root.usage, "action:" + c.key)
+      return c.kind !== "url" && c.kind !== "noop" && Frecency.hasItem(root.usage, "action:" + c.key)
     })
     var ranked = Fuzzy.rank(catalogue, q, root.maxAppCandidates)
 
@@ -1399,7 +1409,7 @@ Item {
         icon: c.icon, iconFont: c.iconFont,
         primaryLabel: c.primaryLabel || (isWeb ? "Open in browser" : (isPlugin ? "Open" : "Run")),
         secondaryLabel: c.secondaryLabel,
-        tieRank: c.tieRank || 0,
+        textMatch: root.commandMatch(c, q), tieRank: c.tieRank || 0,
         keywords: c.keywords,
         resultType: isWeb ? "web" : "action",
         stableId: isWeb ? "" : "action:" + c.key,
